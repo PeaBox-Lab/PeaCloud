@@ -157,6 +157,26 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | POST | `/api/policy-engines` | `job:create` | Register `{name, kind, endpoint, enabled}` with explicit `enabled` |
 | DELETE | `/api/policy-engines/{name}` | `job:create` | Remove an external engine definition |
 | POST | `/api/policy-engines/{name}/evaluate` | `job:create` | Explicitly evaluate resources via the external service; no provider writes |
+| GET | `/api/provider-apply/capabilities` | `resources:read` | Capability matrix plus gate flags for guarded real apply |
+| GET | `/api/provider-apply/credential-plan` | `resources:read` | Read-only source expansion via safe metadata and Phase 11 discovery sources |
+| POST | `/api/provider-apply/adapters/register` | `job:create` | Explicitly register guarded `provider-*` adapters in the existing apply registry |
+| GET | `/api/provider-apply/records` | `job:read` | Redacted local `provider_apply` record list |
+| POST | `/api/provider-apply/records/clear` | `job:create` | Clear local records and in-process idempotency entries (test/ops helper) |
+
+### Credentialed guarded apply flow (Phase 13 core preview)
+
+Real provider writes are possible only under **every** gate: an existing apply approval token (HMAC with the deployment-local `PEACLOUD_APPROVAL_SECRET`), `confirm=true`, the risk/role gate, `PEACLOUD_ALLOW_APPLY=true`, `PEACLOUD_ALLOW_PROVIDER_APPLY=true` and a non-empty `PEACLOUD_PROVIDER_APPLY_SOURCES` allowlist (JSON list of provider kinds or `*`; unset or empty denies all). `dry-run` remains the default adapter; `provider-stub` refuses writes; `local-log` stays in-memory only.
+
+1. **Read capabilities:** `GET /api/provider-apply/capabilities` returns the capability matrix plus gate flags. AWS supports `tag_resource`, `start` and `stop`; Azure and GCP support `start`/`stop`; Kubernetes has no writes; resize and delete are unsupported everywhere.
+2. **Read-only credential plan:** `GET /api/provider-apply/credential-plan` expands safe source metadata plus Phase 11 discovery sources, checks adapter availability locally via `build_provider` only, imports no SDK, makes no network call and isolates per-source errors. It is not credential discovery and grants no access.
+3. **Register adapters explicitly:** `POST /api/provider-apply/adapters/register` registers `provider-aws`, `provider-azure`, `provider-gcp` and `provider-kubernetes` in the existing `app.apply.adapter_registry`; no adapter is registered implicitly.
+4. **Create a plan and issue approval:** use the existing apply API — `POST /api/apply/plans` with a `context.idempotency_key`, then `POST /api/apply/approvals` to issue the HMAC token. `POST /api/apply/plans/{plan_id}/approve` requires that token and `confirm=true` (plus `admin` for high/critical steps).
+5. **Execute:** `POST /api/apply/plans/{plan_id}/execute` with `{"adapter": "provider-aws|provider-azure|provider-gcp|provider-kubernetes"}` and both `PEACLOUD_ALLOW_APPLY=true` and `PEACLOUD_ALLOW_PROVIDER_APPLY=true`, with the source in `PEACLOUD_PROVIDER_APPLY_SOURCES`. Any missing gate refuses the write.
+6. **Inspect and audit:** `GET /api/provider-apply/records` returns redacted local records; `POST /api/provider-apply/records/clear` clears records and in-process idempotency entries. Every apply is also captured in the existing hash-chained audit trail (`GET /api/audit/chain`). Idempotency is keyed by `context['idempotency_key']` in-process only — not HA-safe, no cloud-side dedupe, and real APIs may still have side effects. Rollback is best-effort inverse actions (`start` ↔ `stop`) with prior tags supplied by the caller for tag rollback.
+
+Credentials are ambient only (SDK env/shared config/workload identity/managed identity/kubeconfig): PeaCloud never reads, stores, exports or invents them, and secrets stay out of `PEACLOUD_INVENTORY_SOURCES`, plan payloads, logs and exports (redaction strips token/secret/password/key/credential keys). Revoke credentials in provider IAM; removing a source from the allowlist stops further actions. Instantaneous IAM revocation detection is not claimed. No autonomous operations.
+
+CLI equivalents: `provider-capabilities`, `provider-plan`, `provider-adapters-register`, `provider-records` and `provider-records-clear`, followed by the existing `apply-plan --context '{"idempotency_key":"..."}'`, `apply-approve`, `apply-confirm` and `apply-execute --adapter provider-aws` (or `provider-azure`/`provider-gcp`/`provider-kubernetes`). Python SDK methods: `provider_capabilities`, `provider_credential_plan`, `register_provider_adapters`, `provider_apply_records` and `clear_provider_apply_records`; TypeScript SDK methods and a guarded-apply panel on the Apply page mirror the surfaces.
 
 ### Enqueue parameters
 
@@ -299,7 +319,7 @@ CLI equivalents: `trust-keys`, `trust-key-add KID PEM [--status] [--checksum]`, 
 
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–12); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle`, `delete_policy_bundle`, `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack`, `verify_evidence_pack`, `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop`, `alerts`, `relationship_graph`, `relationship_neighbors`, `relationship_paths`, `relationship_cycles`, `discovery_sources`, `create_discovery_source`, `delete_discovery_source`, `discovery_plan`, `view_access`, `share_view`, `claim_view`, `trust_keys`, `register_trust_key`, `revoke_trust_key`, `sign_bundle`, `verify_bundle_signature`, `apply_bundle_signature`, `bundle_trust_status`, `trust_authority_plan`, `policy_engines`, `register_policy_engine`, `delete_policy_engine` and `evaluate_with_engine`:
+Everything above is available through the `pea` CLI (Phases 1–13); the SDK mirrors these as `provider_capabilities`, `provider_credential_plan`, `register_provider_adapters`, `provider_apply_records`, `clear_provider_apply_records`, `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle`, `delete_policy_bundle`, `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack`, `verify_evidence_pack`, `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop`, `alerts`, `relationship_graph`, `relationship_neighbors`, `relationship_paths`, `relationship_cycles`, `discovery_sources`, `create_discovery_source`, `delete_discovery_source`, `discovery_plan`, `view_access`, `share_view`, `claim_view`, `trust_keys`, `register_trust_key`, `revoke_trust_key`, `sign_bundle`, `verify_bundle_signature`, `apply_bundle_signature`, `bundle_trust_status`, `trust_authority_plan`, `policy_engines`, `register_policy_engine`, `delete_policy_engine` and `evaluate_with_engine`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -406,6 +426,11 @@ python -m pea --role operator --tenant demo engines
 python -m pea --role admin --tenant demo engine-add NAME KIND ENDPOINT --enabled
 python -m pea --role admin --tenant demo engine-delete NAME
 python -m pea --role operator --tenant demo engine-evaluate NAME
+python -m pea --role operator --tenant demo provider-capabilities
+python -m pea --role operator --tenant demo provider-plan
+python -m pea --role operator --tenant demo provider-adapters-register
+python -m pea --role operator --tenant demo provider-records
+python -m pea --role operator --tenant demo provider-records-clear
 python -m pea --json metrics
 ```
 

@@ -2,13 +2,25 @@
 
 ``google-cloud-compute`` is imported lazily; tests can replace
 ``_client_factory`` with a fake.
+
+Guarded-write hook: ``apply_action`` is UNGATED write transport only. It makes
+no policy decisions and never writes autonomously or in the background.
+Callers MUST enforce environment enablement, source allowlists, capability
+rules and approval tokens (in the parent apply module) before calling it.
 """
 
 from __future__ import annotations
 
+import re
+
 from app.providers import ProviderError, Resource, normalize_state, register_provider_factory
 
 PROVIDER = 'GCP'
+SUPPORTED_ACTIONS: tuple[str, ...] = ('start', 'stop')
+REVERSIBLE_ACTIONS: tuple[str, ...] = ('start', 'stop')
+
+_SENSITIVE_WORDS = ('token', 'secret', 'password', 'key', 'credential')
+_REDACTED = '***'
 
 
 def _client_factory():
@@ -47,6 +59,90 @@ def _call(fn, *args, **kwargs):
         raise
     except Exception as exc:
         raise ProviderError(f'GCP compute error: {type(exc).__name__}: {exc}') from exc
+
+
+def _is_sensitive(name) -> bool:
+    text = str(name).lower()
+    return any(word in text for word in _SENSITIVE_WORDS)
+
+
+def _collect_secrets(value, found: set[str], sensitive: bool = False) -> set[str]:
+    """Collect values stored under sensitive-looking keys (never the keys)."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _collect_secrets(item, found, sensitive or _is_sensitive(key))
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            _collect_secrets(item, found, sensitive)
+    elif sensitive and value is not None:
+        text = str(value)
+        if len(text) >= 3:
+            found.add(text)
+    return found
+
+
+def _safe_text(value, payload=None) -> str:
+    """Strip payload secrets and sensitive key/value pairs from error text."""
+    text = str(value)
+    for secret in sorted(_collect_secrets(payload or {}, set()), key=len, reverse=True):
+        text = text.replace(secret, _REDACTED)
+    text = re.sub(r'(?i)\bbearer\s+\S+', f'Bearer {_REDACTED}', text)
+    pattern = (
+        r"(?i)\b(api[_-]?(?:token|key)|token|secret|password|credential|"
+        r"private[_-]?key|key)\b(\s*[:=]\s*)(['\"]?)([^\s,;:'\"}\]]+)"
+    )
+    return re.sub(
+        pattern,
+        lambda match: f'{match.group(1)}{match.group(2)}{match.group(3)}{_REDACTED}',
+        text,
+    )
+
+
+def _required_text(payload: dict, key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ProviderError(f'GCP apply payload {key} is required')
+    return value
+
+
+def apply_action(action: str, target: str, payload: dict | None = None) -> dict:
+    """Perform one explicit instance power write; policy checks belong to callers.
+
+    This is transport only: it does not read credential keys, consult env
+    flags, check approvals, schedule writes or decide what may be applied.
+    Ambient credentials come from the existing ``_client_factory`` hook.
+    """
+    if not isinstance(action, str) or not action.strip():
+        raise ProviderError('GCP apply action must be a non-empty string')
+    if action not in SUPPORTED_ACTIONS:
+        raise ProviderError(f'GCP apply action {_safe_text(action)} is not supported')
+    if not isinstance(target, str) or not target.strip():
+        raise ProviderError('GCP apply target must be a non-empty string')
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise ProviderError('GCP apply payload must be a dict')
+
+    project = _required_text(payload, 'project')
+    zone = _required_text(payload, 'zone')
+    method = 'start' if action == 'start' else 'stop'
+
+    try:
+        client = _call(_client_factory)
+        _call(lambda: getattr(client, method)(project=project, zone=zone, instance=target))
+    except ProviderError as exc:
+        raise ProviderError(_safe_text(exc, payload)) from exc
+
+    return {
+        'applied': True,
+        'provider': PROVIDER,
+        'action': action,
+        'target': _safe_text(target, payload),
+        'details': {
+            'project': _safe_text(project, payload),
+            'zone': _safe_text(zone, payload),
+        },
+    }
 
 
 class _GcpProvider:

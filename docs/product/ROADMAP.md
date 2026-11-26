@@ -6,9 +6,9 @@ This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.m
 
 PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
 
-## Current status (v0.30.0)
+## Current status (v0.31.0)
 
-Phases 0-12 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.30.0: 1143 backend tests passed (1 pre-existing Starlette/httpx warning), frontend typecheck and production build passed, OpenAPI v0.30.0 regenerated with all trust/engine paths, Compose config validated and SBOM regenerated.
+Phases 0-13 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.31.0: 1205 backend tests passed with 1 pre-existing Starlette/httpx warning, frontend typecheck/build passed, OpenAPI v0.31.0 regenerated, Compose valid, SBOM regenerated.
 
 | Phase | Version | Shipped core |
 | --- | --- | --- |
@@ -25,8 +25,9 @@ Phases 0-12 below are **shipped core previews**, each committed on its own branc
 | 10 | v0.28.0 | Opt-in schedules and recorded runs, severity-filtered alerts, APIs/SDK/CLI, GUI Schedule page, TypeScript SDK and docs |
 | 11 | v0.29.0 | Heuristic relationship graph/cycles/paths, explicit discovery source registry and read-only plan, tenant-scoped role-gated view sharing, APIs/SDK/CLI, GUI Context page, TypeScript SDK and docs |
 | 12 | v0.30.0 | Opt-in Ed25519-signed policy bundles with trust tiers and public-key registry, offline trust-authority fetch plan, opt-in external policy-engine adapters, APIs/SDK/CLI, GUI trust controls and engine panel, TypeScript SDK and docs |
+| 13 | v0.31.0 | Credentialed provider adapters with guarded real apply, explicit capability matrix, read-only credential plan, both allow flags plus source allowlist, redacted records, APIs/SDK/CLI, GUI capability/gate panel, TypeScript SDK and docs |
 
-**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring. Phase 11 inference is heuristic rather than authoritative topology, discovery is explicit config plus a read-only plan with no automatic provider calls or granted access, and view sharing is role-gated/tenant-scoped, not a public link. Phase 12 signatures cover policy bundles only (locally managed Ed25519 keys, not signed software releases, certificates/CAs, third-party endorsements or SOC2); cryptographic operations use optional lazily imported `cryptography`, external engines are opt-in/disabled by default and contacted only on explicit evaluation, and no automatic policy monitoring or provider write is performed.
+**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring. Phase 11 inference is heuristic rather than authoritative topology, discovery is explicit config plus a read-only plan with no automatic provider calls or granted access, and view sharing is role-gated/tenant-scoped, not a public link. Phase 12 signatures cover policy bundles only (locally managed Ed25519 keys, not signed software releases, certificates/CAs, third-party endorsements or SOC2); cryptographic operations use optional lazily imported `cryptography`, external engines are opt-in/disabled by default and contacted only on explicit evaluation, and no automatic policy monitoring or provider write is performed. Phase 13 permits narrow real provider writes only when every gate holds (approval token with deployment-local secret, `confirm=true`, risk/role, `PEACLOUD_ALLOW_APPLY`, `PEACLOUD_ALLOW_PROVIDER_APPLY` and a non-empty source allowlist); credentials are ambient only, idempotency is in-process/HA-unsafe, rollback is best-effort and there are no autonomous operations.
 
 ## Forward roadmap — phases 10–17
 
@@ -44,7 +45,7 @@ The unchecked items repeated in the historical phase sections below are consolid
 **Still open**
 - [ ] Multi-worker HA-safe scheduling (in-process single-flight is per process).
 - [ ] Automatic scheduled drift detection and continuous compliance monitoring.
-- [ ] Real provider adapters.
+- [x] Real credentialed provider adapters (Phase 13; guarded and narrowly scoped).
 - [ ] SSO/SAML/SCIM.
 - [ ] Signed software releases (including SBOM signing).
 - [ ] SOC2-ready controls.
@@ -64,7 +65,7 @@ The unchecked items repeated in the historical phase sections below are consolid
 
 **Still open**
 - [ ] Multi-worker HA-safe scheduling.
-- [ ] Real credentialed provider adapters (no automatic multi-account expansion).
+- [x] Guarded credentialed provider adapters (Phase 13; no automatic multi-account expansion).
 - [ ] SSO/SAML/SCIM.
 - [ ] Signed software releases (including SBOM signing).
 - [ ] SOC2-ready controls.
@@ -83,7 +84,7 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [x] Optional `requirements-trust.txt` (`cryptography`, lazily imported), `PEACLOUD_TRUST_KEYS`, `PEACLOUD_TRUST_AUTHORITY_URL` and `PEACLOUD_POLICY_ENGINES` configuration; core PeaCloud and HMAC attestation work without the optional dependency.
 
 **Still open**
-- [ ] Real credentialed provider adapters.
+- [x] Guarded credentialed provider adapters (Phase 13).
 - [ ] Multi-worker HA-safe scheduling.
 - [ ] SSO/SAML/SCIM.
 - [ ] Signed software releases (including SBOM signing).
@@ -93,16 +94,25 @@ The unchecked items repeated in the historical phase sections below are consolid
 
 **Expectations / exit:** criteria remain open — no bundled external engine binary, no automatic monitoring and no provider writes; failed signature verification blocks applying a signature and, when `PEACLOUD_REQUIRE_BUNDLE_TIER` raises the gate above `community`, blocks bundle evaluation, offline verification and fetch planning exist, and docs separate **bundle signatures** from **signed software releases**. All unchecked items above and in later phases remain required before exit.
 
-### Phase 13 — Credentialed provider adapters and guarded real apply (target v0.31.0)
+### Phase 13 — Credentialed provider adapters and guarded real apply (v0.31.0, core shipped)
 
 **Goal:** make the apply path real, but only under explicit, revocable gates.
 
-**Features we want to build**
-- [ ] Read-only credential expansion with lazy SDK imports, per-source error isolation and the multi-account discovery from Phase 11.
-- [ ] Guarded apply adapters for AWS/Azure/GCP/Kubernetes behind `PEACLOUD_ALLOW_APPLY=true`, reusing approval tokens, `confirm=true` and risk gates; idempotency keys and dry-run default.
-- [ ] Per-provider/per-action capability matrix, rollback where supported, and redaction of credentials in logs and exports.
+**Shipped core**
+- [x] Read-only credential expansion from safe source metadata plus Phase 11 discovery sources: local adapter availability checks via `build_provider` only, no SDK import, no network call and per-source error isolation; it is not credential discovery and grants no access.
+- [x] Guarded `provider-aws`/`provider-azure`/`provider-gcp`/`provider-kubernetes` adapters registered explicitly into the existing apply registry; every real write needs the HMAC approval token (deployment-local secret), `confirm=true`, the risk/role gate, `PEACLOUD_ALLOW_APPLY=true`, `PEACLOUD_ALLOW_PROVIDER_APPLY=true` and a non-empty `PEACLOUD_PROVIDER_APPLY_SOURCES` allowlist. `dry-run` stays the default and `provider-stub` continues to refuse.
+- [x] Narrow capability matrix (AWS `tag_resource`/`start`/`stop`, Azure/GCP `start`/`stop`, Kubernetes none, no resize/delete), best-effort inverse rollback with caller-supplied prior tags, redaction of credential-like fields, redacted local records and every apply in the existing hash-chained audit trail.
+- [x] 5 API endpoints, Python SDK methods, CLI commands, a guarded-apply capability/gate panel on the Apply page, TypeScript SDK methods and refreshed docs. Idempotency is an in-process record by `context.idempotency_key`, not HA-safe and without cloud-side dedupe.
 
-**Expectations / exit:** real provider writes occur only when every gate is satisfied; `dry-run` stays the default; `provider-stub` continues to refuse; CI tests use mocked/recorded SDKs with no live cloud; revoking credentials stops all actions; every apply is captured in the audit chain.
+**Still open**
+- [ ] Credentialed multi-account/project expansion into live scopes.
+- [ ] Multi-worker HA-safe idempotency (and HA-safe scheduling).
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Expectations / exit:** criteria remain open — real provider writes occur only when every gate is satisfied; `dry-run` stays the default; `provider-stub` continues to refuse; credentials are ambient only and revocation is performed in provider IAM (removing a source from the allowlist stops further actions, with no claim of instantaneous IAM revocation detection); real APIs may still have side effects because in-process idempotency is not cloud-side dedupe; rollback is best-effort; every apply is captured in the audit chain. No autonomous operations, hosted BYOC, signed releases, SOC2, real LLM/RAG, SSO/SAML/SCIM, production readiness or design-partner claim is made. All unchecked items above and in later phases remain required before exit.
 
 ### Phase 14 — Cost reconciliation and delivery proof (target v0.32.0)
 
@@ -352,7 +362,7 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [ ] External trust authorities.
 - [ ] OPA/Cedar-compatible policy engines.
 - [ ] Multi-worker HA-safe scheduling.
-- [ ] Real credentialed provider adapters (no automatic multi-account expansion).
+- [x] Guarded credentialed provider adapters (Phase 13; no automatic multi-account expansion).
 - [ ] SSO/SAML/SCIM.
 - [ ] Signed software releases (including SBOM signing).
 - [ ] SOC2-ready controls.
@@ -368,7 +378,7 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [x] `app/policy_engines.py`: opt-in `opa`/`cedar`/`custodian` adapters via `PEACLOUD_POLICY_ENGINES`, explicit `enabled`, URL allowlist (https any host, http only localhost/127.0.0.1), injectable adapters, bounded responses and deterministic normalized findings; no engine binary and no automatic monitoring.
 - [x] 12 API endpoints, Python SDK methods, CLI commands, GUI trust/key controls on the Evidence page and an engine panel on the Policy page, a TypeScript SDK and refreshed docs; verification/planning are offline and all new code is read-only with no provider writes.
 - [x] Optional `requirements-trust.txt` with lazy `cryptography` import; core PeaCloud, including HMAC attestation, works without it and signing/verification then fails with a clear error.
-- [ ] Real credentialed provider adapters.
+- [x] Guarded credentialed provider adapters (Phase 13).
 - [ ] Multi-worker HA-safe scheduling.
 - [ ] SSO/SAML/SCIM.
 - [ ] Signed software releases (including SBOM signing).
@@ -377,6 +387,23 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [ ] Hosted trust authority/third-party endorsement and embedded engine execution.
 
 **Exit:** criteria remain open — signatures cover policy bundles only with locally managed keys (not signed software releases, certificates/CAs or third-party endorsements), failed verification blocks apply and trust-gated evaluation, external engines are explicit service calls only, and there is no automatic monitoring, provider write or production-readiness claim. Phase 10 scheduling remains opt-in and Phase 11 remains read-only/heuristic. All unchecked items above are required before exit.
+
+## Phase 13 — Credentialed provider adapters and guarded real apply (v0.31.0, core shipped)
+
+**Goal:** permit narrow real provider writes under explicit, revocable gates, with ambient credentials and a full audit trail.
+
+- [x] `app/provider_apply.py`: `ProviderApplyError`, capability matrix, read-only `credential_plan(tenant)`, `gate_status()`, explicit `register_adapters()`, redacted local records and in-process idempotency records; guarded `provider-aws`/`provider-azure`/`provider-gcp`/`provider-kubernetes` adapters registered into the existing apply registry only by explicit call.
+- [x] Full gate chain for real writes: existing HMAC approval token with deployment-local secret, `confirm=true`, risk/role gate, `PEACLOUD_ALLOW_APPLY=true`, `PEACLOUD_ALLOW_PROVIDER_APPLY=true` and a non-empty `PEACLOUD_PROVIDER_APPLY_SOURCES` allowlist; `dry-run` default, `provider-stub` refuses, `local-log` in-memory only.
+- [x] Ambient credentials only, with redaction of token/secret/password/key/credential fields; no credentials in `PEACLOUD_INVENTORY_SOURCES`, plan payloads, logs or exports. Narrow capabilities, best-effort inverse rollback, no resize/delete, no Kubernetes writes and no autonomous operations.
+- [x] 5 API endpoints, Python SDK methods, CLI commands, a guarded-apply capability/gate panel on the Apply page, a TypeScript SDK and refreshed docs; every apply also enters the hash-chained audit trail.
+- [ ] Credentialed multi-account/project expansion into live scopes.
+- [ ] Multi-worker HA-safe idempotency and cloud-side dedupe.
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Exit:** criteria remain open — idempotency is in-process only (not HA-safe, no cloud-side dedupe), real APIs may still have side effects, rollback is best-effort and revocation is performed in provider IAM without instantaneous IAM revocation detection. No hosted BYOC, signed release, SOC2, real LLM/RAG, SSO/SAML/SCIM, automatic monitoring, production-readiness or design-partner claim is made. All unchecked items above are required before exit.
 
 ## Anti-goals
 

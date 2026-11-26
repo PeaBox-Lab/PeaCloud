@@ -30,6 +30,7 @@ from app import mcp
 from app import ownership
 from app import policy_bundles
 from app import policy_engines
+from app import provider_apply
 from app import rightsizing
 from app import relationships
 from app import runbooks
@@ -56,7 +57,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.30.0'
+VERSION = '0.31.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -940,6 +941,57 @@ def apply_plan_execute(plan_id: str, body: ApplyExecuteRequest, request: Request
 @app.get('/api/apply/adapters')
 def apply_adapters(principal: Principal = Depends(require_permission('job:read'))):
     return apply_module.adapter_registry.list_adapters()
+
+
+@app.get('/api/provider-apply/capabilities')
+def provider_apply_capabilities(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    body = provider_apply.capability_matrix()
+    body['gates'] = provider_apply.gate_status()
+    return body
+
+
+@app.get('/api/provider-apply/credential-plan')
+def provider_apply_credential_plan(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return provider_apply.credential_plan(principal.tenant)
+    except provider_apply.ProviderApplyError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.post('/api/provider-apply/adapters/register')
+def provider_apply_register(
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    adapters = provider_apply.register_adapters()
+    _chained_audit(
+        principal, 'provider_apply_adapters_registered', 'provider-apply',
+        {'adapters': [item['name'] for item in adapters]}, request,
+    )
+    return {'registered': [item['name'] for item in adapters], 'adapters': adapters}
+
+
+@app.get('/api/provider-apply/records')
+def provider_apply_records(
+    principal: Principal = Depends(require_permission('job:read')),
+):
+    return provider_apply.records()
+
+
+@app.post('/api/provider-apply/records/clear')
+def provider_apply_records_clear(
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    result = provider_apply.clear_records()
+    _chained_audit(
+        principal, 'provider_apply_records_cleared', 'provider-apply', {}, request
+    )
+    return result
 
 
 def _not_found_error(exc: Exception) -> bool:

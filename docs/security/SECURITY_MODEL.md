@@ -1,4 +1,4 @@
-# Security Model — v0.30.0
+# Security Model — v0.31.0
 
 ## Trust boundaries
 
@@ -6,7 +6,7 @@
 - **API → queue:** jobs carry their tenant in the payload; list/get/cancel/retry paths compare against the authenticated principal's tenant.
 - **API → audit:** audit entries include user, tenant, action, resource, details and IP; reads are tenant-filtered and require `audit:read`.
 - **API → workers:** workers claim jobs through a single shared queue; Redis mode uses an atomic Lua claim to prevent double processing.
-- **API → cloud providers:** all adapters are strictly read-only and use ambient SDK credentials. Source specs may not carry secrets; `sources()` returns an allowlisted subset only.
+- **API → cloud providers:** inventory adapters are strictly read-only and use ambient SDK credentials; source specs may not carry secrets and `sources()` returns an allowlisted subset only. Phase 13 adds separately gated `provider-*` apply adapters that may make narrow real writes only under the full gate chain; their transport is ungated and all authorization lives in `app/provider_apply.py` plus the existing apply pipeline.
 - **API → SQL:** `POST /api/query` builds a throwaway in-memory SQLite table populated exclusively with the caller's tenant, rejects writes/comments/multiple statements, and caps rows at 1000.
 - **API → cost/budgets:** FOCUS rows, budgets, ledger entries and recommendations are tenant-scoped. `POST /api/costs/estimate` is read-only; expensive jobs need `cost_approved` metadata before enqueue. Rightsizing proposals always require approval and are never executed.
 - **API → workflows/catalog:** workflow and quota stores are tenant-scoped; `POST /api/catalog/request` renders an offline plan and can create a workflow but never provisions resources.
@@ -32,6 +32,9 @@
 - **Trust authority → fetch plan:** `PEACLOUD_TRUST_AUTHORITY_URL` (https or localhost http) is used only to build an offline plan with pinned checksums. No fetch, identity assertion, certificate/CA or third-party endorsement is performed.
 - **Client → external engines:** `PEACLOUD_POLICY_ENGINES` entries are explicitly registered and disabled unless `enabled` is explicit. Endpoints are allowlisted (https any host, http only localhost/127.0.0.1), responses are size-bounded and findings are normalized deterministically. No engine binary is embedded; only an explicit evaluate call contacts the configured service API.
 - **Phase 12 → providers:** all 12 endpoints are read-only with no provider writes; verification and authority planning are offline and no automatic policy monitoring runs.
+- **Ambient credentials → provider apply:** SDK env/shared config/workload identity/managed identity/kubeconfig credentials are supplied by the deployment. PeaCloud never reads, stores, exports or invents credentials; no secret belongs in `PEACLOUD_INVENTORY_SOURCES`, plan payloads, logs or exports, and redaction strips token/secret/password/key/credential keys. Revoke credentials in provider IAM; removing a source from `PEACLOUD_PROVIDER_APPLY_SOURCES` stops further actions, but instantaneous IAM revocation detection is not claimed.
+- **Credential plan → provider state:** `GET /api/provider-apply/credential-plan` expands safe source metadata plus Phase 11 discovery sources, checks adapter availability locally via `build_provider` only, imports no SDK, makes no network call and isolates per-source errors. It grants no access and is not credential discovery.
+- **Client → guarded real apply:** all gates must hold — existing HMAC approval token (`PEACLOUD_APPROVAL_SECRET`), `confirm=true`, risk/role gate, `PEACLOUD_ALLOW_APPLY=true`, `PEACLOUD_ALLOW_PROVIDER_APPLY=true` and a non-empty source allowlist. Capabilities are narrow (AWS: `tag_resource`/`start`/`stop`; Azure/GCP: `start`/`stop`; Kubernetes: none; resize/delete unsupported everywhere), and adapters are registered only by explicit call. Every apply enters the existing hash-chained audit trail; `provider_apply` also keeps redacted local records.
 
 ## Authorization
 
@@ -129,21 +132,31 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **External engine boundary:** engines are opt-in, disabled by default and registered explicitly; OPA/Cedar/Custodian compatibility means calling an external service's API, not embedding an engine or executing untrusted code. URLs allow https hosts and http only on localhost/127.0.0.1, responses are size-bounded and findings are normalized deterministically. Only an explicit evaluate call sends a request; no endpoint polls providers, writes findings or starts automatic policy monitoring.
 - **Explicit non-claims:** no signed software releases or SBOM signing, no certification/CA/third-party endorsement, no embedded engine, no provider writes, no automatic monitoring, no hosted BYOC, no real LLM/RAG, no SSO/SAML/SCIM, no design-partner evidence and no production-readiness claim. Phase 10 scheduling remains opt-in and Phase 11 inference remains heuristic.
 
+## Credentialed guarded apply security (Phase 13 core preview)
+
+- **Explicit gates:** this is the first phase that permits real provider writes, and only when an existing apply approval token (HMAC with the deployment-local `PEACLOUD_APPROVAL_SECRET`), `confirm=true`, the apply risk/role gate, `PEACLOUD_ALLOW_APPLY=true`, `PEACLOUD_ALLOW_PROVIDER_APPLY=true` and a non-empty `PEACLOUD_PROVIDER_APPLY_SOURCES` allowlist all hold. The provider transport is ungated; enforcement lives in `app/provider_apply.py` and the existing `app/apply.py` pipeline. `dry-run` stays the default, `provider-stub` refuses writes and `local-log` remains in-memory only; `provider-*` adapters are registered into `app.apply.adapter_registry` only by explicit call.
+- **Ambient credential boundary:** credentials come from SDK env/shared config/workload identity/managed identity/kubeconfig. PeaCloud never reads, stores, exports or invents them, and they never belong in `PEACLOUD_INVENTORY_SOURCES`, plan payloads, logs or exports. Redaction strips token/secret/password/key/credential keys from records and exports. Revoke credentials in provider IAM; removing a source from the allowlist stops further actions. Instantaneous IAM revocation detection is not claimed.
+- **Read-only expansion:** `credential_plan(tenant)` uses safe source metadata plus Phase 11 discovery sources, checks adapter availability locally via `build_provider` only, imports no SDK, makes no network call and isolates per-source errors. It is not credential discovery, grants no access and performs no write.
+- **Capability and rollback limits:** AWS supports `tag_resource`/`start`/`stop`, Azure and GCP support `start`/`stop`, and Kubernetes supports no writes; resize and delete are unsupported everywhere. Rollback is best-effort inverse actions (`start` ↔ `stop`) and tag rollback requires prior tags supplied by the caller — it is not a guaranteed restore.
+- **Idempotency limit:** the record is keyed by `context['idempotency_key']` in-process only. It is not HA-safe and does not guarantee cloud-side dedupe: real cloud APIs may still have side effects.
+- **Audit and records:** every apply is captured in the existing tenant-scoped hash-chained audit trail; `provider_apply` additionally keeps a redacted local record list, clearable by an ops/test helper. This is an integrity trail, not SOC2 or compliance certification.
+- **Explicit non-claims:** no autonomous operations, hosted BYOC, signed software releases/SBOM signing, SOC2, real LLM/RAG, SSO/SAML/SCIM, multi-worker HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence. Phase 10 scheduling stays opt-in, Phase 11 remains heuristic/read-only and Phase 12 signatures remain policy-bundle-only.
+
 ## Current limitations
 
 - The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
-- No destructive cloud handlers are enabled. Any future provider write adapter must provide provider operation IDs, idempotency, rollback and compensation.
+- No destructive cloud handlers are enabled. Phase 13 guarded adapters support only the narrow capability matrix (no resize/delete), with best-effort inverse rollback and in-process idempotency that is not HA-safe or cloud-side deduplicating.
 - Rate limiting is per-tenant and process-local; multi-replica enforcement requires shared Redis counters (Phase 0 follow-up).
-- Agent proposals are plans only; the guarded apply path performs dry-run/local-log operations only and has no real provider adapter. Deployment modes beyond `local` are templates with documented gaps.
+- Agent proposals are plans only; the built-in guarded apply adapters still perform dry-run/local-log operations, while Phase 13 `provider-*` adapters may write only behind the full gate chain. Deployment modes beyond `local` are templates with documented gaps.
 - Secrets must never appear in job payloads, metadata, errors or audit details, including alert payloads.
 - The Phase 10 scheduler is in-process and opt-in; single-flight is per process and multi-worker HA-safe scheduling is not implemented.
 - Alert webhooks use a deployment-local shared-secret HMAC with allowlisted URLs only; there is no public-key signing of webhooks or releases and no webhook UI for secret rotation (Phase 12 public-key signatures apply to policy bundles only).
 - Relationship inference is heuristic and derived from current inventory metadata; there is no authoritative topology, graph persistence or graph-driven remediation.
-- Discovery is an explicitly configured source registry plus a read-only plan: no credentialed multi-account expansion, automatic refresh or provider call is performed by the module.
+- Discovery is an explicitly configured source registry plus a read-only plan; Phase 13 adds read-only credential planning from safe metadata and discovery sources with local availability checks only. Neither performs credentialed multi-account expansion into live scopes, automatic refresh or provider calls from the module.
 - Saved-view sharing is tenant-scoped and role-gated, not a public link or hosted collaboration service; identity-driven RBAC (SSO/SAML/SCIM) remains open.
 - Phase 12 signatures protect policy bundles only with locally managed Ed25519 keys; there is no signed software release/SBOM signing, certificate/CA, third-party endorsement or hosted trust authority, and public-key operations need optional `cryptography`.
 - External engines are explicit opt-in service calls with no embedded engine binary, no automatic policy monitoring and no provider writes; the only egress is an allowlisted endpoint on explicit evaluation.
-- No real LLM/RAG, hosted BYOC tier, multi-worker HA-safe scheduling, SSO/SAML/SCIM, SOC2 certification or design-partner production evidence exists.
+- No real LLM/RAG, hosted BYOC tier, multi-worker HA-safe scheduling or HA-safe provider idempotency, SSO/SAML/SCIM, signed software releases/SBOM signing, SOC2 certification or design-partner production evidence exists; IAM revocation is not detected instantaneously.
 
 ## Production checklist
 
@@ -154,7 +167,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 5. `PEACLOUD_WEBHOOK_SECRET` set and webhook ingress restricted; `PEACLOUD_QUOTAS` reviewed per tenant.
 6. Set `PEACLOUD_AUDIT_CHAIN_FILE` to a backed-up path if chain durability is needed, and run `POST /api/audit/chain/verify` (or `pea audit-chain-verify`) in CI; JSON/CSV export from the base in-memory store is unchanged.
 7. `PEACLOUD_APPROVAL_SECRET` set to the same stable value for every API worker that may verify MCP and apply approval tokens.
-8. Keep `PEACLOUD_ALLOW_APPLY=false` until a real provider adapter exists; use `dry-run` for previews and prefer `provider-stub` where no mutation is intended.
+8. Keep `PEACLOUD_ALLOW_APPLY=false` unless guarded apply is intended; use `dry-run` for previews and prefer `provider-stub` where no mutation is intended.
 9. Set `PEACLOUD_SNAPSHOT_FILE` to a backed-up path with restrictive permissions if snapshot durability is needed; snapshots are in-memory when unset and contain normalized resource data only.
 10. Review any `PEACLOUD_DRIFT_RULES` specs and policy bundles before use, including checksum verification; drift checks are explicit and read-only by default and Phase 10 scheduling is opt-in only.
 11. Keep `PEACLOUD_APPROVAL_SECRET` stable across every process that issues or verifies attestations; restrict access and plan for reissuance because rotation invalidates old bundle tokens and attested evidence packs.
@@ -168,3 +181,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 19. Only install `requirements-trust.txt` when Ed25519 bundle signing/verification is intended; register only public keys, keep private keys outside PeaCloud, publish kid/fingerprints and pinned checksums, and rotate by registering the new key before revoking the old one. Verify offline and apply only verified signature tokens; a failed verification must block a trust gate. Bundle signatures are not signed software releases.
 20. Restrict `PEACLOUD_TRUST_AUTHORITY_URL` to https (or localhost http) and treat its output as an offline plan only; no fetch or third-party endorsement occurs.
 21. Review every `PEACLOUD_POLICY_ENGINES` entry and endpoint before setting `enabled: true`, restrict egress/TLS at the proxy, and monitor external engine availability independently — PeaCloud does no automatic policy monitoring. No engine binary ships and all evaluations are explicit and read-only.
+22. Keep `PEACLOUD_ALLOW_APPLY=false`, `PEACLOUD_ALLOW_PROVIDER_APPLY=false` and `PEACLOUD_PROVIDER_APPLY_SOURCES` unset/empty until real writes are intended; a real write needs all gates (approval token, `confirm=true`, risk/role, both allow flags and an allowlisted source).
+23. Configure ambient credentials in the SDK/IAM layer only; never place secrets in `PEACLOUD_INVENTORY_SOURCES`, job payloads, logs or exports. Revoke credentials in provider IAM and remove sources from the allowlist when needed; do not assume instantaneous IAM revocation detection.
+24. Review `GET /api/provider-apply/capabilities` and the read-only `GET /api/provider-apply/credential-plan` before registering adapters; register `provider-*` adapters explicitly and keep redacted local records under access control.
+25. Pass `context.idempotency_key` and run one worker until HA-safe idempotency exists; treat rollback as best-effort inverse actions, verify the hash-chained audit trail, and do not treat provider writes as autonomous operations.

@@ -2,6 +2,11 @@
 
 The kubernetes client is imported lazily; tests can replace ``_api_factory``
 with a fake CoreV1Api-like object.
+
+Guarded-write hook: ``apply_action`` is UNGATED transport but Kubernetes has
+NO supported writes; it always raises without importing or calling the SDK.
+Callers MUST enforce environment enablement, source allowlists, capability
+rules and approval tokens (in the parent apply module) for any write at all.
 """
 
 from __future__ import annotations
@@ -9,6 +14,8 @@ from __future__ import annotations
 from app.providers import ProviderError, Resource, normalize_state, register_provider_factory
 
 PROVIDER = 'Kubernetes'
+SUPPORTED_ACTIONS: tuple[str, ...] = ()
+REVERSIBLE_ACTIONS: tuple[str, ...] = ()
 
 
 def _api_factory(in_cluster: bool = False):
@@ -52,6 +59,15 @@ def _call(fn, *args, **kwargs):
         raise
     except Exception as exc:
         raise ProviderError(f'Kubernetes API error: {type(exc).__name__}: {exc}') from exc
+
+
+def apply_action(action: str, target: str, payload: dict | None = None) -> dict:
+    """Refuse every apply action: this adapter has no write transport at all.
+
+    No policy/gate checks are performed here; the parent apply module owns
+    them. This hook does not import or call the Kubernetes SDK.
+    """
+    raise ProviderError('Kubernetes apply actions are not supported')
 
 
 class _KubernetesProvider:

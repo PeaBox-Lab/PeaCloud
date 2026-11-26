@@ -595,3 +595,18 @@ class PeaCloudClient:
         if resources is not None:
             body['resources'] = resources
         return self._request('POST', f'policy-engines/{name}/evaluate', json_body=body)
+
+    def provider_capabilities(self) -> Dict[str, Any]:
+        return self._request('GET', 'provider-apply/capabilities')
+
+    def provider_credential_plan(self) -> Dict[str, Any]:
+        return self._request('GET', 'provider-apply/credential-plan')
+
+    def register_provider_adapters(self) -> Dict[str, Any]:
+        return self._request('POST', 'provider-apply/adapters/register', json_body={})
+
+    def provider_apply_records(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'provider-apply/records')
+
+    def clear_provider_apply_records(self) -> Dict[str, Any]:
+        return self._request('POST', 'provider-apply/records/clear', json_body={})

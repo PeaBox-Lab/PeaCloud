@@ -343,6 +343,12 @@ def build_parser() -> argparse.ArgumentParser:
     engine_eval_cmd = sub.add_parser('engine-evaluate', help='Evaluate resources with an enabled external engine')
     engine_eval_cmd.add_argument('name')
 
+    sub.add_parser('provider-capabilities', help='Show guarded provider apply capabilities and gates')
+    sub.add_parser('provider-plan', help='Build a read-only guarded-apply credential plan')
+    sub.add_parser('provider-adapters-register', help='Explicitly register guarded provider apply adapters')
+    sub.add_parser('provider-records', help='List redacted provider apply records')
+    sub.add_parser('provider-records-clear', help='Clear local provider apply records and idempotency keys')
+
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
 
@@ -695,6 +701,16 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.delete_policy_engine(args.name)
     if command == 'engine-evaluate':
         return client.evaluate_with_engine(args.name)
+    if command == 'provider-capabilities':
+        return client.provider_capabilities()
+    if command == 'provider-plan':
+        return client.provider_credential_plan()
+    if command == 'provider-adapters-register':
+        return client.register_provider_adapters()
+    if command == 'provider-records':
+        return client.provider_apply_records()
+    if command == 'provider-records-clear':
+        return client.clear_provider_apply_records()
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -803,6 +819,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'trust-keys': ['kid', 'status', 'source', 'checksum'],
         'engines': ['name', 'kind', 'endpoint', 'enabled'],
         'bundle-trust': ['bundle', 'tier', 'signed', 'attested'],
+        'provider-plan': ['name', 'provider', 'origin', 'apply_allowed'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

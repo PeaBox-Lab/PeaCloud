@@ -147,6 +147,9 @@ function App() {
   const [applyAdapter, setApplyAdapter] = useState('dry-run');
   const [applyToken, setApplyToken] = useState('');
   const [applyResult, setApplyResult] = useState<any>(null);
+  const [providerCapabilities, setProviderCapabilities] = useState<any>(null);
+  const [providerPlan, setProviderPlan] = useState<any>(null);
+  const [providerRecords, setProviderRecords] = useState<any[]>([]);
   const [chainStatus, setChainStatus] = useState<any>(null);
   const [snapshotList, setSnapshotList] = useState<any[]>([]);
   const [snapshotName, setSnapshotName] = useState('manual');
@@ -501,6 +504,28 @@ function App() {
       setApplyPlans(plans || []);
       setApplyAdapters(adapters || []);
       setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadProviderApply() {
+    try {
+      const [capabilities, plan, records] = await Promise.all([
+        sdk.providerCapabilities(),
+        sdk.providerCredentialPlan(),
+        sdk.providerApplyRecords()
+      ]);
+      setProviderCapabilities(capabilities);
+      setProviderPlan(plan);
+      setProviderRecords(records || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function registerProviderAdapters() {
+    try {
+      await sdk.registerProviderAdapters();
+      notify('Guarded provider adapters registered; execute still requires all gates');
+      await loadApply();
     } catch (e: any) { notify(e.message, true); }
   }
 
@@ -884,7 +909,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.30.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.31.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1737,6 +1762,25 @@ function App() {
               </tbody>
             </table>
             {applyResult && <pre className="details">{JSON.stringify(applyResult, null, 2)}</pre>}
+
+            <h3>Credentialed guarded apply</h3>
+            <p className="hint">Real provider writes require both allow flags, an explicit source allowlist, an approval token with confirm=true, and an idempotency key. No credentials are stored or exported. Dry-run stays the default.</p>
+            <div className="enqueue-row">
+              <button onClick={loadProviderApply}>Load capability &amp; plan</button>
+              {can('job:create') && <button onClick={registerProviderAdapters}>Register provider adapters</button>}
+            </div>
+            {providerCapabilities && (
+              <pre className="details">{JSON.stringify(providerCapabilities, null, 2)}</pre>
+            )}
+            {providerPlan && (
+              <div className="query-result">
+                <p className="hint">{providerPlan.source_count} configured source(s); read-only plan, no SDK import or provider query.</p>
+                <pre className="details">{JSON.stringify(providerPlan.sources, null, 2)}</pre>
+              </div>
+            )}
+            {providerRecords.length > 0 && (
+              <pre className="details">{JSON.stringify(providerRecords, null, 2)}</pre>
+            )}
           </section>
         )}
 
@@ -1880,7 +1924,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.30.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.31.0</b></p>
           </section>
         )}
       </main>

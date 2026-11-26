@@ -3,7 +3,7 @@
   "info": {
     "title": "PeaCloud",
     "description": "PeaCloud control-plane API. Authenticate with a Bearer JWT in production, or explicit X-Role/X-Tenant headers in developer preview.",
-    "version": "0.30.0"
+    "version": "0.31.0"
   },
   "paths": {
     "/api/health": {
@@ -1361,6 +1361,86 @@
       "get": {
         "summary": "Apply Adapters",
         "operationId": "apply_adapters_api_apply_adapters_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/provider-apply/capabilities": {
+      "get": {
+        "summary": "Provider Apply Capabilities",
+        "operationId": "provider_apply_capabilities_api_provider_apply_capabilities_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/provider-apply/credential-plan": {
+      "get": {
+        "summary": "Provider Apply Credential Plan",
+        "operationId": "provider_apply_credential_plan_api_provider_apply_credential_plan_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/provider-apply/adapters/register": {
+      "post": {
+        "summary": "Provider Apply Register",
+        "operationId": "provider_apply_register_api_provider_apply_adapters_register_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/provider-apply/records": {
+      "get": {
+        "summary": "Provider Apply Records",
+        "operationId": "provider_apply_records_api_provider_apply_records_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/provider-apply/records/clear": {
+      "post": {
+        "summary": "Provider Apply Records Clear",
+        "operationId": "provider_apply_records_clear_api_provider_apply_records_clear_post",
         "responses": {
           "200": {
             "description": "Successful Response",

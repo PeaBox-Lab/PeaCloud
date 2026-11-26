@@ -265,6 +265,30 @@ export class PeaCloudClient {
       method: 'POST', body: '{}',
     });
   }
+
+  providerCapabilities(): Promise<Record<string, unknown>> {
+    return this.request('/api/provider-apply/capabilities');
+  }
+
+  providerCredentialPlan(): Promise<Record<string, unknown>> {
+    return this.request('/api/provider-apply/credential-plan');
+  }
+
+  registerProviderAdapters(): Promise<Record<string, unknown>> {
+    return this.request('/api/provider-apply/adapters/register', {
+      method: 'POST', body: '{}',
+    });
+  }
+
+  providerApplyRecords(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/provider-apply/records');
+  }
+
+  clearProviderApplyRecords(): Promise<Record<string, unknown>> {
+    return this.request('/api/provider-apply/records/clear', {
+      method: 'POST', body: '{}',
+    });
+  }
 }
 
 export default PeaCloudClient;

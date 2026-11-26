@@ -1,4 +1,4 @@
-# Technical Guide — v0.30.0
+# Technical Guide — v0.31.0
 
 ## Components
 
@@ -43,6 +43,7 @@
 | View sharing | View ownership, visibility and role-gated tenant-scoped sharing | `app/view_sharing.py` |
 | Trust | Ed25519 bundle signatures, public-key registry/rotation/revocation, tiers, offline verification and authority fetch plan | `app/trust.py` |
 | Policy engines | Opt-in external OPA/Cedar/Custodian adapters, URL allowlist, bounded responses, normalized findings | `app/policy_engines.py` |
+| Provider apply | Guarded credentialed adapters, explicit capability matrix, read-only credential plan, redacted local records and in-process idempotency | `app/provider_apply.py` |
 
 ## Configuration
 
@@ -62,7 +63,7 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_WEBHOOK_SECRET`: shared secret for GitHub HMAC-SHA256 / GitLab token webhooks; webhook requests return 503 until it is configured (secret is never logged).
 - `PEACLOUD_APPROVAL_SECRET`: shared HMAC secret for MCP/apply approval tokens, bundle attestation and evidence-pack attestation; empty generates a random per-process secret. Set a stable value in multi-worker deployments so tokens and packs verify across processes (secret is never logged or written into packs). Rotation invalidates earlier attestations.
 - `PEACLOUD_REQUIRE_ATTESTED_BUNDLES`: optional enforcement gate, default `false`. When truthy, `require_attested(name)` rejects bundles without a verified attestation; otherwise attestation is advisory.
-- `PEACLOUD_ALLOW_APPLY`: default `false`. Enables mutating apply adapters only after explicit approval and `confirm=true`; keep false until a real adapter exists.
+- `PEACLOUD_ALLOW_APPLY`: default `false`. Enables mutating apply adapters only after explicit approval and `confirm=true`; keep false unless guarded apply is intended.
 - `PEACLOUD_AUDIT_CHAIN_FILE`: optional path for atomically written hash-chain persistence; unset means the chain is in-memory only.
 - `PEACLOUD_SNAPSHOT_FILE`: optional path for durable JSON snapshot persistence; unset means snapshots are in-memory only.
 - `PEACLOUD_DRIFT_RULES`: optional JSON list of custom drift rule specs; unset means built-in rules only.
@@ -76,6 +77,8 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_TRUST_AUTHORITY_URL`: optional authority base URL (https any host, http only localhost/127.0.0.1); used only to build an offline fetch plan with pinned checksums, never to fetch automatically.
 - `PEACLOUD_REQUIRE_BUNDLE_TIER`: optional minimum tier (`community` default, `attested` or `signed`) required by `POST /api/policy-bundles/{name}/evaluate`. Higher values make evaluation fail with 403 until a matching attestation or valid applied signature exists.
 - `PEACLOUD_POLICY_ENGINES`: optional JSON list of external engine definitions (`name`, `kind` of `opa`/`cedar`/`custodian`, `endpoint`, `enabled`); `enabled` must be explicit and defaults to false. No engine binary is bundled.
+- `PEACLOUD_ALLOW_PROVIDER_APPLY`: default `false`. Additional gate for real provider writes, required together with `PEACLOUD_ALLOW_APPLY`, an existing approval token, `confirm=true` and the risk/role gate.
+- `PEACLOUD_PROVIDER_APPLY_SOURCES`: JSON list of provider kinds (`aws`, `azure`, `gcp`, `kubernetes`) or `*`; unset or empty denies all writes. Removing a source stops further actions; revoke credentials in provider IAM for full revocation (no instantaneous IAM revocation detection is claimed). Credentials are ambient only — no secrets in configuration or job payloads.
 - Optional dependency: `pip install -r requirements-trust.txt` installs `cryptography` for Ed25519 bundle signing/verification. It is imported lazily; core PeaCloud, including HMAC attestation, works without it, and signing/verification then fails with a clear error.
 
 ## Queue semantics
@@ -86,7 +89,7 @@ In Redis mode, ready jobs live in `ready:high`, `ready:normal`, `ready:low` sort
 
 ## Self-service execution model
 
-Catalog plan → approval gate → execute (dry-run default) → optional admin-only `approved`/`--live` bypass. `app/catalog.py` renders templates and checks quotas but never provisions; `app/workflows.py` validates the DAG, runs topological levels, pauses at `approval_required` steps, resumes after `approve_step`, skips dependents of failed steps and compensates completed steps in reverse order. The default executor calls the existing handler registry (for example `diagnostic` and `discovery`), so no cloud writes occur. CI/IaC generators emit plan → approval → queued-apply files only; signed webhooks are verified with `PEACLOUD_WEBHOOK_SECRET` and normalized to audit events. The Phase 6 guarded apply path below is separate from this offline executor and performs no provider writes.
+Catalog plan → approval gate → execute (dry-run default) → optional admin-only `approved`/`--live` bypass. `app/catalog.py` renders templates and checks quotas but never provisions; `app/workflows.py` validates the DAG, runs topological levels, pauses at `approval_required` steps, resumes after `approve_step`, skips dependents of failed steps and compensates completed steps in reverse order. The default executor calls the existing handler registry (for example `diagnostic` and `discovery`), so no cloud writes occur. CI/IaC generators emit plan → approval → queued-apply files only; signed webhooks are verified with `PEACLOUD_WEBHOOK_SECRET` and normalized to audit events. The Phase 6 guarded apply path below is separate from this offline executor; its built-in adapters perform no provider writes, and Phase 13 adds separately gated `provider-*` adapters.
 
 ## Governed agent execution model
 
@@ -96,7 +99,24 @@ Read-only by default: seven MCP tools only observe tenant data. The only mutatio
 
 Plans are tenant-scoped and fingerprinted with SHA-256 over their exact steps and context. Step kinds are allowlisted with risk levels: `tag_resource` (low), `set_property`/`start`/`stop` (medium), `resize`/`scale` (high) and `delete` (critical); high/critical steps require `admin`. Approval reuses the `app/mcp.py` HMAC machinery with `PEACLOUD_APPROVAL_SECRET`, bound to tool `apply_plan`, exact plan id + fingerprint, tenant, subject and expiry, and `confirm=true` is required to execute. Adapters are `dry-run` (default, no side effects), `local-log` (in-memory local records only; requires approval, confirm and `PEACLOUD_ALLOW_APPLY=true`) and `provider-stub` (always refuses; no network). A failed step rolls back previously applied steps in reverse order, and events are emitted via `log_event`.
 
-The audit chain in `app/audit_chain.py` is a tenant-scoped SHA-256 hash chain over audit events with optional atomic file persistence (`PEACLOUD_AUDIT_CHAIN_FILE`), tamper verification, JSON export and rejection of secret-like fields. Chain verification checks link integrity; it is not a compliance certification. No network or provider SDK calls ship.
+The audit chain in `app/audit_chain.py` is a tenant-scoped SHA-256 hash chain over audit events with optional atomic file persistence (`PEACLOUD_AUDIT_CHAIN_FILE`), tamper verification, JSON export and rejection of secret-like fields. Chain verification checks link integrity; it is not a compliance certification. No network or provider SDK calls ship in the built-in adapters; Phase 13's explicitly registered `provider-*` adapters may call providers only behind the additional gates below.
+
+## Credentialed provider apply execution model (Phase 13)
+
+`app/provider_apply.py` adds `ProviderApplyError`, `ALLOW_PROVIDER_APPLY_ENV='PEACLOUD_ALLOW_PROVIDER_APPLY'`, `SOURCES_ENV='PEACLOUD_PROVIDER_APPLY_SOURCES'`, `CAPABILITIES`, `capability_matrix()`, `credential_plan(tenant)`, `gate_status()`, `register_adapters()` plus redacted local records and in-process idempotency records. The provider transport itself is ungated: all authorization lives in `provider_apply` and the existing `app/apply.py` pipeline. `register_adapters()` explicitly registers `provider-aws`, `provider-azure`, `provider-gcp` and `provider-kubernetes` into `app.apply.adapter_registry`; nothing is registered implicitly.
+
+| Provider | Supported apply actions |
+|---|---|
+| AWS | `tag_resource`, `start`, `stop` |
+| Azure | `start`, `stop` |
+| GCP | `start`, `stop` |
+| Kubernetes | none (read-only) |
+
+`resize` and `delete` are unsupported everywhere. Rollback is a best-effort inverse action (`start` ↔ `stop`); tag rollback needs prior tags supplied by the caller. There are no autonomous operations.
+
+A real write requires every gate: an existing apply approval token (HMAC with the deployment-local `PEACLOUD_APPROVAL_SECRET`), `confirm=true`, the risk/role gate from `app/apply.py`, `PEACLOUD_ALLOW_APPLY=true`, `PEACLOUD_ALLOW_PROVIDER_APPLY=true` and a non-empty `PEACLOUD_PROVIDER_APPLY_SOURCES` allowlist containing the source (or `*`). `dry-run` remains the default adapter, `provider-stub` continues to refuse writes and `local-log` remains in-memory only. Credentials are ambient only (SDK env/shared config/workload identity/managed identity/kubeconfig): PeaCloud never reads, stores, exports or invents them; no secrets belong in `PEACLOUD_INVENTORY_SOURCES`, plan payloads, logs or exports, and redaction strips token/secret/password/key/credential keys. Revocation happens in provider IAM; removing a source from the allowlist stops further actions, but instantaneous IAM revocation detection is not claimed.
+
+`credential_plan(tenant)` is READ-ONLY: it uses safe source metadata plus Phase 11 discovery sources, checks adapter availability locally via `build_provider` only, imports no SDK, makes no network call and isolates per-source errors. It is not credential discovery and grants no access. Idempotency is an in-process record keyed by `context['idempotency_key']`; it is not HA-safe and does not guarantee cloud-side dedupe, so real cloud APIs may still have side effects. Every apply continues into the existing hash-chained audit trail; `provider_apply` also keeps a redacted local record list (`GET`/clear via the provider-apply records endpoints). Phase 10 scheduling stays opt-in, Phase 11 stays heuristic/read-only and Phase 12 signatures remain bundle-only; no production-readiness or HA idempotency claim is made.
 
 ## Drift and ownership execution model
 

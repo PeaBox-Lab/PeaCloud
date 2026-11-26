@@ -2,14 +2,26 @@
 
 ``boto3`` is imported lazily so the adapter module can always be imported.
 Tests can replace ``_client_factory`` with a fake without installing the SDK.
+
+Guarded-write hook: ``apply_action`` is UNGATED write transport only. It makes
+no policy decisions and never writes autonomously or in the background.
+Callers MUST enforce environment enablement, source allowlists, capability
+rules and approval tokens (in the parent apply module) before calling it.
 """
 
 from __future__ import annotations
+
+import re
 
 from app.providers import ProviderError, Resource, normalize_state, register_provider_factory
 
 PROVIDER = 'AWS'
 DEFAULT_REGION = 'us-east-1'
+SUPPORTED_ACTIONS: tuple[str, ...] = ('tag_resource', 'start', 'stop')
+REVERSIBLE_ACTIONS: tuple[str, ...] = ('start', 'stop', 'tag_resource')
+
+_SENSITIVE_WORDS = ('token', 'secret', 'password', 'key', 'credential')
+_REDACTED = '***'
 
 
 def _client_factory(service: str, region: str):
@@ -60,6 +72,94 @@ def _sdk_call(service: str, region: str, method: str, **kwargs):
         raise ProviderError(
             f'AWS {service} error in {region}: {type(exc).__name__}: {exc}'
         ) from exc
+
+
+def _is_sensitive(name) -> bool:
+    text = str(name).lower()
+    return any(word in text for word in _SENSITIVE_WORDS)
+
+
+def _collect_secrets(value, found: set[str], sensitive: bool = False) -> set[str]:
+    """Collect values stored under sensitive-looking keys (never the keys)."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _collect_secrets(item, found, sensitive or _is_sensitive(key))
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            _collect_secrets(item, found, sensitive)
+    elif sensitive and value is not None:
+        text = str(value)
+        if len(text) >= 3:
+            found.add(text)
+    return found
+
+
+def _safe_text(value, payload=None) -> str:
+    """Strip payload secrets and sensitive key/value pairs from error text."""
+    text = str(value)
+    for secret in sorted(_collect_secrets(payload or {}, set()), key=len, reverse=True):
+        text = text.replace(secret, _REDACTED)
+    text = re.sub(r'(?i)\bbearer\s+\S+', f'Bearer {_REDACTED}', text)
+    pattern = (
+        r"(?i)\b(api[_-]?(?:token|key)|token|secret|password|credential|"
+        r"private[_-]?key|key)\b(\s*[:=]\s*)(['\"]?)([^\s,;:'\"}\]]+)"
+    )
+    return re.sub(
+        pattern,
+        lambda match: f'{match.group(1)}{match.group(2)}{match.group(3)}{_REDACTED}',
+        text,
+    )
+
+
+def apply_action(action: str, target: str, payload: dict | None = None) -> dict:
+    """Perform one explicit EC2 write; policy/gate checks belong to callers.
+
+    This is transport only: it does not read credential keys, consult env
+    flags, check approvals, schedule writes or decide what may be applied.
+    """
+    if not isinstance(action, str) or not action.strip():
+        raise ProviderError('AWS apply action must be a non-empty string')
+    if action not in SUPPORTED_ACTIONS:
+        raise ProviderError(f'AWS apply action {_safe_text(action)} is not supported')
+    if not isinstance(target, str) or not target.strip():
+        raise ProviderError('AWS apply target must be a non-empty string')
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise ProviderError('AWS apply payload must be a dict')
+
+    region = payload.get('region') or DEFAULT_REGION
+    if not isinstance(region, str) or not region.strip():
+        raise ProviderError('AWS apply payload region must be a non-empty string')
+
+    details = {'region': _safe_text(region, payload)}
+    if action == 'tag_resource':
+        tags = payload.get('tags')
+        if not isinstance(tags, dict) or not tags:
+            raise ProviderError('AWS tag_resource requires a non-empty tags dict')
+        sdk_tags = [{'Key': str(key), 'Value': str(value)} for key, value in tags.items()]
+        method = 'create_tags'
+        kwargs = {'Resources': [target], 'Tags': sdk_tags}
+        details['tag_count'] = len(sdk_tags)
+    elif action == 'start':
+        method = 'start_instances'
+        kwargs = {'InstanceIds': [target]}
+    else:  # action == 'stop'
+        method = 'stop_instances'
+        kwargs = {'InstanceIds': [target]}
+
+    try:
+        _sdk_call('ec2', region, method, **kwargs)
+    except ProviderError as exc:
+        raise ProviderError(_safe_text(exc, payload)) from exc
+
+    return {
+        'applied': True,
+        'provider': PROVIDER,
+        'action': action,
+        'target': _safe_text(target, payload),
+        'details': details,
+    }
 
 
 class _AwsProvider:
