@@ -23,6 +23,9 @@ EPILOG = """examples:
   pea --role operator --tenant demo cost
   pea --role operator --tenant demo budgets
   pea --role operator --tenant demo estimate --plan infracost.json
+  pea --role operator --tenant demo templates
+  pea --role operator --tenant demo request-env --template preview-env --input service=api
+  pea --role operator --tenant demo workflows
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -118,6 +121,32 @@ def build_parser() -> argparse.ArgumentParser:
     estimate_cmd.add_argument('--plan', help='Path to an Infracost/PeaCloud plan JSON file')
     estimate_cmd.add_argument('--kind', help='Job kind to estimate')
     estimate_cmd.add_argument('--metadata', help='JSON metadata used by the job estimator')
+
+    sub.add_parser('templates', help='List self-service catalog templates')
+    request_cmd = sub.add_parser('request-env', help='Render a catalog template and check quota')
+    request_cmd.add_argument('--template', required=True, help='Template name')
+    request_cmd.add_argument('--input', action='append', default=[], help='Input key=value (repeatable)')
+    request_cmd.add_argument('--active', type=int, default=0, help='Currently active environments')
+    request_cmd.add_argument('--create', action='store_true', help='Create the planned workflow if allowed')
+    sub.add_parser('workflows', help='List tenant workflows')
+    workflow_cmd = sub.add_parser('workflow', help='Show one workflow')
+    workflow_cmd.add_argument('id')
+    status_cmd = sub.add_parser('workflow-status', help='Show a workflow summary')
+    status_cmd.add_argument('id')
+    approve_cmd = sub.add_parser('approve', help='Approve a workflow step')
+    approve_cmd.add_argument('id')
+    approve_cmd.add_argument('step')
+    approve_cmd.add_argument('--approver', default='user')
+    execute_cmd = sub.add_parser('execute-workflow', help='Execute a workflow (dry-run by default)')
+    execute_cmd.add_argument('id')
+    execute_cmd.add_argument('--apply', action='store_true', dest='approved', help='Admin-only approval bypass')
+    execute_cmd.add_argument('--live', action='store_false', dest='dry_run', help='Disable dry-run')
+    sub.add_parser('integrations', help='List CI/IaC integration adapters')
+    generate_cmd = sub.add_parser('generate-integration', help='Generate CI/IaC configuration')
+    generate_cmd.add_argument('kind')
+    generate_cmd.add_argument('--spec', help='JSON object passed to the generator')
+    export_cmd = sub.add_parser('audit-export', help='Export tenant audit events')
+    export_cmd.add_argument('--format', choices=('json', 'csv'), default='json')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -220,6 +249,45 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
             except ValueError as exc:
                 raise ValueError(f'--metadata must be valid JSON: {exc}') from exc
         return client.cost_estimate(**payload)
+    if command == 'templates':
+        return client.catalog_templates()
+    if command == 'request-env':
+        inputs: Dict[str, Any] = {}
+        for item in args.input:
+            if '=' not in item:
+                raise ValueError('--input must be key=value')
+            key, value = item.split('=', 1)
+            inputs[key] = value
+        return client.request_environment(
+            template_name=args.template,
+            inputs=inputs,
+            active_environments=args.active,
+            create_workflow=args.create,
+        )
+    if command == 'workflows':
+        return client.workflows()
+    if command == 'workflow':
+        return client.workflow(args.id)
+    if command == 'workflow-status':
+        return client.workflow_status(args.id)
+    if command == 'approve':
+        return client.approve_step(args.id, args.step, approver=args.approver)
+    if command == 'execute-workflow':
+        return client.execute_workflow(args.id, dry_run=args.dry_run, approved=args.approved)
+    if command == 'integrations':
+        return client.integrations()
+    if command == 'generate-integration':
+        spec = {}
+        if args.spec:
+            try:
+                spec = json.loads(args.spec)
+            except ValueError as exc:
+                raise ValueError(f'--spec must be valid JSON: {exc}') from exc
+            if not isinstance(spec, dict):
+                raise ValueError('--spec must be a JSON object')
+        return client.generate_integration(args.kind, spec)
+    if command == 'audit-export':
+        return client.audit_export(args.format)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -301,6 +369,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'budget-config': ['name', 'tenant', 'amount_usd', 'period', 'enabled'],
         'rightsizing': ['rule', 'severity', 'resource_name', 'savings_usd', 'message'],
         'rightsizing-refresh': ['tenant', 'count'],
+        'templates': ['name', 'description', 'estimated_monthly_usd'],
+        'workflows': ['id', 'name', 'status', 'created_at'],
+        'workflow': ['id', 'name', 'status'],
+        'workflow-status': ['id', 'name', 'status', 'steps_total', 'steps_completed'],
+        'integrations': ['name', 'capability'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

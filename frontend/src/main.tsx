@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
-  ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles
+  ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles,
+  Boxes, Download
 } from 'lucide-react';
 import './style.css';
 
@@ -63,11 +64,16 @@ const NAV = [
   ['Inventory', Server, 'resources:read'],
   ['Findings', ShieldAlert, 'resources:read'],
   ['Cost', Wallet, 'resources:read'],
+  ['Self-service', Boxes, 'resources:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
   ['Settings', Settings, 'overview']
 ] as const;
+
+const INTEGRATION_GENERATORS = [
+  'github_actions', 'gitlab_ci', 'terraform', 'opentofu', 'pulumi', 'argocd', 'kubernetes'
+];
 
 function App() {
   const [page, setPage] = useState<string>('Dashboard');
@@ -92,6 +98,19 @@ function App() {
   const [rightsizing, setRightsizing] = useState<any[]>([]);
   const [estimatePlan, setEstimatePlan] = useState('{"resources":[{"type":"Virtual machine","count":1,"monthly_usd":100}]}');
   const [estimateResult, setEstimateResult] = useState<any>(null);
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [workflowList, setWorkflowList] = useState<any[]>([]);
+  const [integrations, setIntegrations] = useState<any[]>([]);
+  const [templateName, setTemplateName] = useState('preview-env');
+  const [templateInputs, setTemplateInputs] = useState('{"service":"api","branch":"main"}');
+  const [activeEnvironments, setActiveEnvironments] = useState(0);
+  const [environmentResult, setEnvironmentResult] = useState<any>(null);
+  const [workflowId, setWorkflowId] = useState('');
+  const [workflowDetail, setWorkflowDetail] = useState<any>(null);
+  const [workflowSummary, setWorkflowSummary] = useState<any>(null);
+  const [integrationKind, setIntegrationKind] = useState('github_actions');
+  const [integrationSpec, setIntegrationSpec] = useState('{"name":"PeaCloud preview","tenant":"demo"}');
+  const [integrationResult, setIntegrationResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -194,6 +213,112 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadSelfService() {
+    try {
+      const [templateList, workflowList, adapterList] = await Promise.all([
+        api('/api/catalog/templates'),
+        api('/api/workflows'),
+        api('/api/integrations')
+      ]);
+      setTemplates(templateList || []);
+      setWorkflowList(workflowList || []);
+      setIntegrations(adapterList || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function requestEnvironment(create: boolean) {
+    try {
+      const inputs = JSON.parse(templateInputs || '{}');
+      const result = await api('/api/catalog/request', {
+        method: 'POST',
+        body: JSON.stringify({
+          template_name: templateName,
+          inputs,
+          active_environments: activeEnvironments,
+          create_workflow: create && can('job:create')
+        })
+      });
+      setEnvironmentResult(result);
+      if (result.workflow_id) {
+        setWorkflowId(result.workflow_id);
+        await loadWorkflow(result.workflow_id);
+      }
+      notify(
+        result.allowed
+          ? result.workflow_id ? `Workflow ${result.workflow_id} created` : 'Environment plan ready'
+          : `Quota denied: ${result.reason}`,
+        !result.allowed
+      );
+      await loadSelfService();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadWorkflow(id: string = workflowId) {
+    if (!id) { notify('Select a workflow first', true); return; }
+    try {
+      const encoded = encodeURIComponent(id);
+      const [detail, summary] = await Promise.all([
+        api(`/api/workflows/${encoded}`),
+        api(`/api/workflows/${encoded}/status`)
+      ]);
+      setWorkflowDetail(detail);
+      setWorkflowSummary(summary);
+      setWorkflowId(id);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function approveSelected(stepId: string) {
+    try {
+      const result = await api(`/api/workflows/${encodeURIComponent(workflowId)}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ step_id: stepId, approver: role })
+      });
+      setWorkflowDetail(result);
+      notify(`Approved ${stepId}`);
+      await loadWorkflow(workflowId);
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function runWorkflow(mode: 'preview' | 'live' | 'admin') {
+    if (!workflowId) { notify('Select a workflow first', true); return; }
+    try {
+      const result = await api(`/api/workflows/${encodeURIComponent(workflowId)}/execute`, {
+        method: 'POST',
+        body: JSON.stringify({ dry_run: mode === 'preview', approved: mode === 'admin' })
+      });
+      setWorkflowDetail(result);
+      notify(`Workflow ${result.status}`);
+      await loadWorkflow(workflowId);
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function generateIntegration() {
+    try {
+      const spec = JSON.parse(integrationSpec || '{}');
+      const result = await api('/api/integrations/generate', {
+        method: 'POST',
+        body: JSON.stringify({ kind: integrationKind, spec })
+      });
+      setIntegrationResult(result);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function exportAuditCsv() {
+    try {
+      const csv = await apiText('/api/audit/export?format=csv');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `peacloud-audit-${tenant}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -226,7 +351,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.21.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.22.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -391,6 +516,135 @@ function App() {
           </section>
         )}
 
+        {page === 'Self-service' && (
+          <section>
+            <div className="title">
+              <h2>Self-service platform</h2>
+              <span className="actions">
+                <button onClick={loadSelfService}><RefreshCw size={15} /> Load</button>
+                {can('audit:read') && <button onClick={exportAuditCsv}><Download size={15} /> Export audit CSV</button>}
+              </span>
+            </div>
+            <p className="hint">Plans only: templates render approval-gated workflows. PeaCloud never provisions infrastructure or executes provider writes from this page.</p>
+
+            <h3>Catalog templates</h3>
+            <div className="cost-cards">
+              {templates.map((template) => (
+                <div className="cost-card" key={template.name}>
+                  <span>{template.name}</span>
+                  <b>${template.estimated_monthly_usd}/mo</b>
+                  <p className="hint">{template.description}</p>
+                </div>
+              ))}
+              {!templates.length && <p className="empty">No catalog templates loaded.</p>}
+            </div>
+            <textarea className="sql-input" value={templateInputs} onChange={(e) => setTemplateInputs(e.target.value)} rows={3} spellCheck={false} aria-label="Template input JSON" />
+            <div className="enqueue-row">
+              <select aria-label="Template" value={templateName} onChange={(e) => setTemplateName(e.target.value)}>
+                {templates.map((template) => <option key={template.name} value={template.name}>{template.name}</option>)}
+              </select>
+              <input type="number" min={0} value={activeEnvironments} onChange={(e) => setActiveEnvironments(Number(e.target.value) || 0)} aria-label="Active environments" />
+              <button onClick={() => requestEnvironment(false)}><Sparkles size={15} /> Preview plan</button>
+              {can('job:create') && <button onClick={() => requestEnvironment(true)}><Workflow size={15} /> Create workflow</button>}
+            </div>
+            {environmentResult && (
+              <div className="query-result">
+                <p className="hint">Allowed: {String(environmentResult.allowed)} · {environmentResult.reason}</p>
+                <pre className="details">{JSON.stringify(environmentResult, null, 2)}</pre>
+              </div>
+            )}
+
+            <h3>Workflows</h3>
+            {!workflowList.length && <p className="empty">No workflows for this tenant. Create one from a template above.</p>}
+            <table className="data-table">
+              <thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Created</th><th></th></tr></thead>
+              <tbody>
+                {workflowList.map((workflow) => (
+                  <tr key={workflow.id}>
+                    <td className="details">{workflow.id}</td>
+                    <td>{workflow.name}</td>
+                    <td><i className="severity info">{workflow.status}</i></td>
+                    <td>{new Date(workflow.created_at * 1000).toLocaleString()}</td>
+                    <td><button onClick={() => loadWorkflow(workflow.id)}>Open</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {workflowDetail && (
+              <div className="query-result">
+                <div className="title">
+                  <h3>{workflowDetail.name} · {workflowDetail.id}</h3>
+                  <i className="severity info">{workflowDetail.status}</i>
+                </div>
+                <p className="hint">
+                  {workflowSummary?.steps_completed ?? 0}/{workflowSummary?.steps_total ?? 0} completed ·
+                  {workflowSummary?.steps_awaiting ?? 0} awaiting approval ·
+                  {workflowSummary?.steps_pending ?? 0} pending
+                </p>
+                <table className="data-table">
+                  <thead><tr><th>Step</th><th>Kind</th><th>Gate</th><th>Result</th><th></th></tr></thead>
+                  <tbody>
+                    {workflowDetail.steps.map((step: any) => {
+                      const result = workflowDetail.results?.[step.id];
+                      const approved = Boolean(workflowDetail.approvals?.[step.id]);
+                      return (
+                        <tr key={step.id}>
+                          <td>{step.id}</td>
+                          <td>{step.kind}</td>
+                          <td>{step.approval_required ? (approved ? 'approved' : 'required') : '—'}</td>
+                          <td className="details">{result ? (result.status || result.error || 'recorded') : 'pending'}</td>
+                          <td>
+                            {step.approval_required && !approved && can('job:create') && (
+                              <button onClick={() => approveSelected(step.id)}>Approve</button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {can('job:create') && (
+                  <div className="actions">
+                    <button onClick={() => runWorkflow('preview')}><Play size={15} /> Dry run</button>
+                    <button onClick={() => runWorkflow('live')}><Workflow size={15} /> Run (approvals enforced)</button>
+                    {role === 'admin' && <button onClick={() => runWorkflow('admin')}>Admin bypass</button>}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <h3>CI / IaC generators</h3>
+            <p className="hint">Generated files use plan → approval → queued apply. Only read-only IaC commands are generated.</p>
+            <div className="cost-cards">
+              {integrations.map((item) => (
+                <div className="cost-card" key={item.name}>
+                  <span>{item.name}</span>
+                  <b>{INTEGRATION_GENERATORS.includes(item.name) ? 'Generator' : 'Reference'}</b>
+                  <p className="hint">{item.capability}</p>
+                </div>
+              ))}
+            </div>
+            <textarea className="sql-input" value={integrationSpec} onChange={(e) => setIntegrationSpec(e.target.value)} rows={3} spellCheck={false} aria-label="Integration spec JSON" />
+            <div className="enqueue-row">
+              <select aria-label="Integration generator" value={integrationKind} onChange={(e) => setIntegrationKind(e.target.value)}>
+                {INTEGRATION_GENERATORS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+              </select>
+              <button onClick={generateIntegration}><TerminalSquare size={15} /> Generate</button>
+            </div>
+            {integrationResult && (
+              <div className="query-result">
+                <p className="hint">{integrationResult.kind}</p>
+                <pre className="details">
+                  {typeof integrationResult.result === 'string'
+                    ? integrationResult.result
+                    : JSON.stringify(integrationResult.result, null, 2)}
+                </pre>
+              </div>
+            )}
+          </section>
+        )}
+
         {page === 'Query' && (
           <section>
             <div className="title"><h2>Read-only SQL console</h2><button onClick={loadQueryExamples}><RefreshCw size={15} /> Load examples</button></div>
@@ -488,7 +742,13 @@ function App() {
             <pre className="metrics">{metrics || 'No metrics loaded.'}</pre>
             {can('audit:read') && (
               <div className="audit">
-                <div className="title"><h2>Audit trail · {tenant}</h2><button onClick={loadAudit}><RefreshCw size={15} /> Load audit</button></div>
+                <div className="title">
+                  <h2>Audit trail · {tenant}</h2>
+                  <span className="actions">
+                    <button onClick={loadAudit}><RefreshCw size={15} /> Load audit</button>
+                    <button onClick={exportAuditCsv}><Download size={15} /> Export CSV</button>
+                  </span>
+                </div>
                 <table>
                   <thead><tr><th>Time</th><th>User</th><th>Tenant</th><th>Action</th><th>Resource</th><th>Details</th></tr></thead>
                   <tbody>
@@ -519,7 +779,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.21.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.22.0</b></p>
           </section>
         )}
       </main>

@@ -1,4 +1,4 @@
-# Technical Guide — v0.21.0
+# Technical Guide — v0.22.0
 
 ## Components
 
@@ -19,6 +19,9 @@
 | Budgets | Limits, approvals, job cost ledger | `app/budgets.py` |
 | Estimates | Infracost-style and resource estimates | `app/estimates.py` |
 | Rightsizing | Offline savings recommendations | `app/rightsizing.py` |
+| Workflows | Tenant-scoped DAGs, approval gates, compensation | `app/workflows.py` |
+| Catalog | Templates, `{input.*}` rendering, quota checks | `app/catalog.py` |
+| Integrations | CI/IaC generators, signed webhook verification | `app/integrations.py` |
 
 ## Configuration
 
@@ -34,12 +37,18 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_INVENTORY_SOURCES`: JSON array of read-only provider specs; empty uses demo inventory. Optional SDKs are in `requirements-cloud.txt`.
 - `PEACLOUD_COST_FILE`: JSON/JSONL FOCUS export; empty uses deterministic demo billing rows.
 - `PEACLOUD_BUDGETS`: JSON array of monthly budgets; `PEACLOUD_COST_APPROVAL_THRESHOLD` sets the USD approval gate (default 10).
+- `PEACLOUD_QUOTAS`: JSON array of tenant quota specs (`tenant`, `max_environments`, `max_monthly_usd`); empty uses the built-in defaults (5 environments, $200/month).
+- `PEACLOUD_WEBHOOK_SECRET`: shared secret for GitHub HMAC-SHA256 / GitLab token webhooks; webhook requests return 503 until it is configured (secret is never logged).
 
 ## Queue semantics
 
 Jobs move through `queued → running → succeeded`, with transient failures returning to `queued` after an exponential backoff (`available_at`) and permanent failures reaching `dead_letter`. Priority is `high > normal > low`. Idempotency keys return the same active job. Cancellation is cooperative for running jobs.
 
 In Redis mode, ready jobs live in `ready:high`, `ready:normal`, `ready:low` sorted sets scored by `available_at`; a Lua script performs an atomic priority-ordered claim.
+
+## Self-service execution model
+
+Catalog plan → approval gate → execute (dry-run default) → optional admin-only `approved`/`--live` bypass. `app/catalog.py` renders templates and checks quotas but never provisions; `app/workflows.py` validates the DAG, runs topological levels, pauses at `approval_required` steps, resumes after `approve_step`, skips dependents of failed steps and compensates completed steps in reverse order. The default executor calls the existing handler registry (for example `diagnostic` and `discovery`), so no cloud writes occur. CI/IaC generators emit plan → approval → queued-apply files only; signed webhooks are verified with `PEACLOUD_WEBHOOK_SECRET` and normalized to audit events. An explicit, approved apply path is future work.
 
 ## Local verification
 

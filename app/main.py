@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import os
 from contextlib import asynccontextmanager
@@ -9,9 +11,12 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app import budgets as cost_budgets
+from app import catalog
 from app import cost as cost_module
 from app import estimates
+from app import integrations
 from app import rightsizing
+from app import workflows
 from app.auth import Principal, require_permission
 from app.handlers import get_handler, list_handlers
 from app.handlers.builtin import register_builtin_handlers
@@ -29,13 +34,14 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.21.0'
+VERSION = '0.22.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
 # export via PEACLOUD_COST_FILE.
 _cost_ready: set[str] = set()
 _budgets_ready = False
+_quotas_ready = False
 
 # The API process needs the same handler catalog as the worker process. These
 # calls are idempotent and safe at import time (TestClient does not always run
@@ -116,6 +122,28 @@ def _cost_approval(tenant: str, estimated_usd: float) -> dict:
     return cost_budgets.approval_decision(tenant, estimated_usd, _budget_statuses(tenant))
 
 
+def _ensure_quotas() -> None:
+    """Load optional self-service quotas from PEACLOUD_QUOTAS."""
+    global _quotas_ready
+    if _quotas_ready:
+        return
+    raw = os.getenv('PEACLOUD_QUOTAS', '').strip()
+    if raw:
+        try:
+            specs = json.loads(raw)
+        except (TypeError, ValueError):
+            specs = []
+        if isinstance(specs, list):
+            for spec in specs:
+                if not isinstance(spec, dict):
+                    continue
+                try:
+                    catalog.quota_store.add(spec)
+                except (TypeError, ValueError):
+                    continue
+    _quotas_ready = True
+
+
 @app.get('/api/health')
 def health():
     return {'status': 'ok', 'version': VERSION}
@@ -131,6 +159,35 @@ def audit(principal: Principal = Depends(require_permission('audit:read'))):
     return get_audit_log(principal.tenant)
 
 
+@app.get('/api/audit/export')
+def audit_export(request: Request,
+                 format: str = 'json',
+                 principal: Principal = Depends(require_permission('audit:read'))):
+    entries = get_audit_log(principal.tenant)
+    if format == 'json':
+        return entries
+    if format == 'csv':
+        buffer = io.StringIO()
+        fields = ['timestamp', 'user', 'action', 'resource', 'tenant', 'details', 'ip']
+        writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction='ignore')
+        writer.writeheader()
+        for entry in entries:
+            row = dict(entry)
+            if isinstance(row.get('details'), (dict, list)):
+                row['details'] = json.dumps(row['details'], default=str)
+            writer.writerow(row)
+        log_event(
+            user=principal.subject,
+            action='audit_export',
+            resource='csv',
+            details={'entries': len(entries)},
+            tenant=principal.tenant,
+            request=request,
+        )
+        return Response(content=buffer.getvalue(), media_type='text/csv')
+    raise HTTPException(400, "format must be 'json' or 'csv'")
+
+
 class QueryRequest(BaseModel):
     sql: str
     limit: int = 200
@@ -143,6 +200,34 @@ class CostEstimateRequest(BaseModel):
     metadata: Optional[dict] = None
     estimated_usd: Optional[float] = None
     actual_usd: Optional[float] = None
+
+
+class WorkflowCreateRequest(BaseModel):
+    name: str
+    steps: list[dict]
+    context: dict = {}
+
+
+class ApprovalRequest(BaseModel):
+    step_id: str
+    approver: str = 'user'
+
+
+class WorkflowExecuteRequest(BaseModel):
+    dry_run: bool = True
+    approved: bool = False
+
+
+class CatalogRequest(BaseModel):
+    template_name: str
+    inputs: dict = {}
+    active_environments: int = 0
+    create_workflow: bool = False
+
+
+class IntegrationRequest(BaseModel):
+    kind: str
+    spec: dict = {}
 
 
 @app.get('/api/resources')
@@ -286,6 +371,160 @@ def rightsizing_refresh(principal: Principal = Depends(require_permission('job:c
         'summary': summary,
         'recommendations': [item.to_dict() for item in recommendations],
     }
+
+
+@app.get('/api/catalog/templates')
+def catalog_templates(principal: Principal = Depends(require_permission('resources:read'))):
+    return catalog.list_templates()
+
+
+@app.post('/api/catalog/request')
+def catalog_request(body: CatalogRequest,
+                    principal: Principal = Depends(require_permission('job:create'))):
+    _ensure_quotas()
+    try:
+        result = catalog.request_environment(
+            principal.tenant,
+            body.template_name,
+            body.inputs,
+            body.active_environments,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if body.create_workflow and result['allowed']:
+        workflow = workflows.create_workflow(
+            principal.tenant,
+            result['workflow']['name'],
+            result['workflow']['steps'],
+            result['workflow']['context'],
+        )
+        result['workflow_id'] = workflow.id
+    return result
+
+
+@app.get('/api/workflows')
+def workflow_list(principal: Principal = Depends(require_permission('job:read'))):
+    return [item.to_dict() for item in workflows.workflow_store.for_tenant(principal.tenant)]
+
+
+@app.post('/api/workflows')
+def workflow_create(body: WorkflowCreateRequest,
+                    principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        workflow = workflows.create_workflow(
+            principal.tenant, body.name, body.steps, body.context
+        )
+    except workflows.WorkflowError as exc:
+        raise HTTPException(400, str(exc))
+    return workflow.to_dict()
+
+
+@app.get('/api/workflows/{wid}')
+def workflow_get(wid: str, principal: Principal = Depends(require_permission('job:read'))):
+    workflow = workflows.workflow_store.get(wid, principal.tenant)
+    if workflow is None:
+        raise HTTPException(404, 'Workflow not found')
+    return workflow.to_dict()
+
+
+@app.get('/api/workflows/{wid}/status')
+def workflow_get_status(wid: str,
+                        principal: Principal = Depends(require_permission('job:read'))):
+    try:
+        return workflows.workflow_status(wid, principal.tenant)
+    except workflows.WorkflowError:
+        raise HTTPException(404, 'Workflow not found')
+
+
+@app.post('/api/workflows/{wid}/approve')
+def workflow_approve(wid: str, body: ApprovalRequest,
+                     principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        workflow = workflows.approve_step(
+            wid, principal.tenant, body.step_id, body.approver
+        )
+    except workflows.WorkflowError as exc:
+        raise HTTPException(400, str(exc))
+    return workflow.to_dict()
+
+
+@app.post('/api/workflows/{wid}/execute')
+def workflow_execute(wid: str, body: WorkflowExecuteRequest,
+                     principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        workflow = workflows.execute_workflow(
+            wid,
+            principal.tenant,
+            dry_run=body.dry_run,
+            approved=bool(principal.role == 'admin' and body.approved),
+        )
+    except workflows.WorkflowError as exc:
+        raise HTTPException(400, str(exc))
+    return workflow.to_dict()
+
+
+@app.get('/api/integrations')
+def integration_catalog(principal: Principal = Depends(require_permission('resources:read'))):
+    return integrations.INTEGRATIONS
+
+
+@app.post('/api/integrations/generate')
+def integration_generate(body: IntegrationRequest,
+                         principal: Principal = Depends(require_permission('resources:read'))):
+    generators = {
+        'github_actions': integrations.generate_github_workflow,
+        'gitlab_ci': integrations.generate_gitlab_ci,
+        'argocd': integrations.argocd_app_spec,
+        'kubernetes': integrations.kubernetes_manifest,
+    }
+    try:
+        if body.kind in generators:
+            result = generators[body.kind](body.spec)
+        elif body.kind == 'terraform':
+            result = integrations.terraform_command(
+                body.spec.get('action', 'plan'), body.spec.get('workspace', 'default')
+            )
+        elif body.kind == 'opentofu':
+            result = integrations.opentofu_command(
+                body.spec.get('action', 'plan'), body.spec.get('workspace', 'default')
+            )
+        elif body.kind == 'pulumi':
+            result = integrations.pulumi_preview_command(body.spec.get('stack', 'dev'))
+        else:
+            raise ValueError(f'Unknown integration: {body.kind}')
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    return {'kind': body.kind, 'result': result}
+
+
+@app.post('/api/webhooks/{provider}')
+async def webhook(provider: str, request: Request,
+                  tenant: str = 'default'):
+    body = await request.body()
+    secret = os.getenv('PEACLOUD_WEBHOOK_SECRET', '')
+    header = (
+        request.headers.get('x-hub-signature-256')
+        or request.headers.get('x-gitlab-token')
+        or ''
+    )
+    if not secret:
+        raise HTTPException(503, 'Webhook secret is not configured')
+    if not integrations.verify_webhook_signature(body, header, secret, provider):
+        raise HTTPException(401, 'Invalid webhook signature')
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError):
+        raise HTTPException(400, 'Webhook body must be JSON')
+    event = integrations.normalize_webhook_event(provider, payload)
+    log_event(
+        user=f'webhook:{provider}',
+        action='webhook_accepted',
+        resource=event.get('repository') or provider,
+        details=event,
+        tenant=tenant,
+        request=request,
+    )
+    return {'status': 'accepted', 'event': event}
 
 
 @app.get('/api/handlers')

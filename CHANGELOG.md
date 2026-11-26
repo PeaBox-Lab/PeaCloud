@@ -1,6 +1,16 @@
 # Changelog
 
-## v0.21.0 — Phase 3: Cost awareness (in progress)
+## v0.22.0 — Phase 4: Self-service platform
+
+- Added `app/workflows.py`: tenant-scoped offline DAG engine with validated `Step`/`Workflow` specs, topological levels, approval gates and resume, dependency skips, reverse-topological compensation and status summaries. Dry-run is the default; `approved: true` is accepted only from `admin`. The default executor calls existing handlers and never writes to a provider.
+- Added `app/catalog.py`: `preview-env`, `sandbox` and `cost-review` templates with recursive `{input.*}` rendering, `PEACLOUD_QUOTAS` checks and optional planned workflow creation. Nothing is provisioned.
+- Added `app/integrations.py`: stdlib-only GitHub Actions / GitLab CI plan → approval → queued-apply generators, allow-listed Terraform/OpenTofu plan/show commands, validated Pulumi preview, Argo CD spec with automated sync disabled, minimal Kubernetes Deployment, constant-time GitHub HMAC-SHA256 / GitLab token webhook verification and event normalization.
+- Added API endpoints for JSON/CSV audit export, catalog templates/requests, workflows, approvals/execution, integration generation and signed webhooks; matching SDK methods and CLI commands. App version is now 0.22.0.
+- Added `PEACLOUD_QUOTAS` and `PEACLOUD_WEBHOOK_SECRET` to `.env.example`, plus a GUI Self-service page for templates, workflow approval/execution, integration generation and audit CSV export.
+- No provider mutations are executed; a real apply path with approval, SSO/SAML/SCIM and external audit export remain future work.
+- 461 backend tests pass; frontend typecheck and production build pass; `docker compose config --quiet` passes.
+
+## v0.21.0 — Phase 3: Cost awareness
 
 - Added FOCUS-style billing ingestion (`PEACLOUD_COST_FILE`), tenant-scoped cost summaries, allocation, unit costs and anomaly detection.
 - Added monthly budgets, approval thresholds, an offline job cost ledger and Infracost-style plan estimates.
@@ -8,6 +18,7 @@
 - Enqueue now returns a cost preview and blocks expensive jobs unless `cost_approved` is supplied.
 - Added `pea cost`, `budgets`, `rightsizing`, `estimate` and `cost-ledger` commands and a GUI Cost page.
 - 358 backend tests pass; frontend typecheck and production build pass.
+- External exit criteria remain open: provider-console reconciliation with a real FOCUS export, a CI cost-gate example and a published savings case study.
 
 ## v0.20.0 — Phase 2: Inventory & policy
 

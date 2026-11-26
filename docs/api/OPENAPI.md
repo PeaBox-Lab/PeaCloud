@@ -59,6 +59,18 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | POST | `/api/worker/run-one` | `worker:control` | Process one job in the API process |
 | GET | `/api/metrics` | `metrics:read` | Prometheus text exposition |
 | GET | `/api/audit` | `audit:read` | Tenant-filtered audit trail |
+| GET | `/api/audit/export` | `audit:read` | Tenant audit as JSON (default) or CSV (`text/csv`) |
+| GET | `/api/catalog/templates` | `resources:read` | Built-in self-service templates |
+| POST | `/api/catalog/request` | `job:create` | Render a template, check quota, optionally plan a workflow |
+| GET | `/api/workflows` | `job:read` | Tenant-filtered workflows |
+| POST | `/api/workflows` | `job:create` | Create a validated workflow DAG |
+| GET | `/api/workflows/{wid}` | `job:read` | One workflow (404 on tenant mismatch) |
+| GET | `/api/workflows/{wid}/status` | `job:read` | Step/status summary and pending approvals |
+| POST | `/api/workflows/{wid}/approve` | `job:create` | Record a step approval |
+| POST | `/api/workflows/{wid}/execute` | `job:create` | Execute pending steps; dry-run by default |
+| GET | `/api/integrations` | `resources:read` | CI/IaC/webhook adapter catalog |
+| POST | `/api/integrations/generate` | `resources:read` | Generate CI/IaC configuration or command |
+| POST | `/api/webhooks/{provider}` | signed webhook | Verify and normalize a GitHub/GitLab event |
 
 ### Enqueue parameters
 
@@ -106,9 +118,25 @@ curl -X POST -H 'X-Role: operator' -H 'X-Tenant: demo' \
 
 Only estimates are returned; nothing is applied. Enqueue responses include `cost_preview` and `cost_approval`. If approval is required, JSON metadata must include `"cost_approved": true` or the API returns HTTP 428.
 
+### Audit export
+
+`GET /api/audit/export?format=json|csv` returns only entries for the caller's tenant; an unknown `format` returns HTTP 400. JSON is the default. CSV is returned as `text/csv` with columns `timestamp,user,action,resource,tenant,details,ip` (nested `details` are JSON-encoded). The store is still in-memory and not durable.
+
+### Catalog and workflows
+
+`GET /api/catalog/templates` lists `preview-env`, `sandbox` and `cost-review`. `POST /api/catalog/request` takes `{"template_name":"preview-env","inputs":{"service":"api"},"active_environments":2,"create_workflow":true}`. Inputs are coerced and `{input.*}` references rendered recursively, tenant quota (`PEACLOUD_QUOTAS`) is checked, and an allowed request can create a planned workflow (`workflow_id` in the response). Nothing is provisioned.
+
+`POST /api/workflows` takes `{"name":"...","steps":[{"id":"validate","kind":"discovery","depends_on":[],"approval_required":false}],"context":{}}`. Steps are validated for unique ids and known dependencies; execution proceeds in topological levels, stops at approval-gated steps and resumes after `POST /api/workflows/{wid}/approve` with `{"step_id":"validate","approver":"alice"}`. Failed steps trigger reverse-topological compensation using `rollback_kind`/`rollback_payload`. `POST /api/workflows/{wid}/execute` takes `{"dry_run":true,"approved":false}`: dry-run is the default and `approved` is ignored unless the principal's role is `admin`. The default executor dispatches to the offline handler registry; there are no provider writes.
+
+### Integrations and webhooks
+
+`GET /api/integrations` lists adapters. `POST /api/integrations/generate` takes `{"kind":"github_actions","spec":{}}` and returns `{"kind":"github_actions","result":...}`; other kinds are `gitlab_ci`, `terraform`, `opentofu`, `pulumi`, `argocd` and `kubernetes`. CI generators emit plan → approval → queued-apply configuration, IaC commands are allow-listed (`plan`/`show`, validated `pulumi preview`), Argo CD specs disable automated sync and the Kubernetes output is a minimal Deployment. Generation is offline; no apply is performed.
+
+`POST /api/webhooks/{provider}?tenant=demo` requires `PEACLOUD_WEBHOOK_SECRET`. GitHub uses `X-Hub-Signature-256` (HMAC-SHA256 over the raw body); GitLab uses `X-Gitlab-Token`. Verification is constant-time and the shared secret is never logged. Accepted payloads are normalized to a small event summary and audited. A missing secret returns HTTP 503 and a bad signature returns HTTP 401.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phase 1):
+Everything above is available through the `pea` CLI (Phases 1–4):
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -122,6 +150,17 @@ python -m pea --role operator --tenant demo cost
 python -m pea --role operator --tenant demo budgets
 python -m pea --role operator --tenant demo rightsizing
 python -m pea --role operator --tenant demo estimate --plan infracost.json
+python -m pea --role operator --tenant demo templates
+python -m pea --role operator --tenant demo request-env --template preview-env --input service=api --active 2 --create
+python -m pea --role operator --tenant demo workflows
+python -m pea --role operator --tenant demo workflow WF_ID
+python -m pea --role operator --tenant demo workflow-status WF_ID
+python -m pea --role operator --tenant demo approve WF_ID validate --approver alice
+python -m pea --role operator --tenant demo execute-workflow WF_ID
+python -m pea --role admin --tenant demo execute-workflow WF_ID --apply --live
+python -m pea --role operator --tenant demo integrations
+python -m pea --role operator --tenant demo generate-integration github_actions --spec '{"name":"plan"}'
+python -m pea --role auditor --tenant demo audit-export --format csv
 python -m pea --json metrics
 ```
 

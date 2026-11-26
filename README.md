@@ -1,8 +1,8 @@
-# PeaCloud v0.21.0 — Developer Preview
+# PeaCloud v0.22.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, a CLI and a Python SDK.
 
-> **Status:** Phase 3 (cost-aware operations). Local/private use only until you disable dev mode and configure JWT authentication. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export.
+> **Status:** Phase 4 (self-service platform). Local/private use only until you disable dev mode and configure JWT authentication. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Self-service plans and workflows run offline/dry-run by default — PeaCloud does not perform cloud writes.
 
 ## Quick start (Docker)
 
@@ -33,6 +33,8 @@ If Redis is unavailable, the queue falls back to in-memory mode (single process 
 For real cloud inventory, install the optional SDKs (`pip install -r requirements-cloud.txt`) and configure `PEACLOUD_INVENTORY_SOURCES` (see `.env.example`). With no sources, the four-resource demo inventory is used. Credentials come from each SDK's normal ambient chain — never from config files or job payloads.
 
 For real costs, point `PEACLOUD_COST_FILE` at a FOCUS-style JSON array or JSONL export. Without it, PeaCloud generates deterministic demo billing rows from the inventory so the analytics are usable offline. `PEACLOUD_BUDGETS` adds monthly budgets; jobs at or above `PEACLOUD_COST_APPROVAL_THRESHOLD` require explicit `cost_approved` metadata before enqueue.
+
+Self-service quotas come from `PEACLOUD_QUOTAS` (JSON array, e.g. `[{"tenant":"demo","max_environments":5,"max_monthly_usd":200}]`). `PEACLOUD_WEBHOOK_SECRET` is the shared secret used to verify GitHub HMAC-SHA256 and GitLab token webhooks; it must be set before the webhook endpoint will accept requests, and it is never logged. See `.env.example` for both.
 
 ## Authentication
 
@@ -68,6 +70,21 @@ python -m pea --json metrics
 ```
 
 Global flags: `--url` (`PEACLOUD_URL`), `--token` (`PEACLOUD_TOKEN`), `--role` (`PEACLOUD_ROLE`), `--tenant` (`PEACLOUD_TENANT`), `--json`, `--verbose`. Add `--token` to switch to production Bearer auth; PeaCloud never invents default credentials.
+
+```bash
+# self-service (Phase 4)
+python -m pea --role operator --tenant demo templates
+python -m pea --role operator --tenant demo request-env --template preview-env --input service=api --input branch=main --active 2 --create
+python -m pea --role operator --tenant demo workflows
+python -m pea --role operator --tenant demo workflow WF_ID
+python -m pea --role operator --tenant demo workflow-status WF_ID
+python -m pea --role operator --tenant demo approve WF_ID validate-inputs --approver alice
+python -m pea --role operator --tenant demo execute-workflow WF_ID         # dry-run
+python -m pea --role admin --tenant demo execute-workflow WF_ID --apply    # admin only; --live disables dry-run
+python -m pea --role operator --tenant demo integrations
+python -m pea --role operator --tenant demo generate-integration github_actions --spec '{"name":"plan","template":"preview-env"}'
+python -m pea --role auditor --tenant demo audit-export --format csv
+```
 
 ```python
 from pea import PeaCloudClient
@@ -117,6 +134,15 @@ Broken plugins are reported and skipped; they never crash a worker.
 - **Rightsizing:** `POST /api/rightsizing/refresh` evaluates idle/oversized/unattached/stale resources and stores tenant-scoped savings recommendations with approval-requiring proposed actions.
 - **Cost ledger:** workers record a deterministic estimate as estimated/actual spend for offline jobs; `GET /api/costs/ledger` and `/api/costs/ledger/totals` expose the history. Real FOCUS ingestion is required for provider-console reconciliation.
 
+## Self-service platform
+
+- **Workflows:** tenant-scoped DAGs of validated steps with topological levels, approval gates, resume-after-approval, dependency skips and reverse-topological compensation on failure. Execution is dry-run by default; `approved: true` is honoured only for `admin`. The default executor calls existing offline handlers (`diagnostic`, `discovery`, …) — no provider mutations.
+- **Catalog:** built-in `preview-env`, `sandbox` and `cost-review` templates render `{input.*}` values recursively, check `PEACLOUD_QUOTAS` and produce a plan with approval-required and rollback steps. `request_environment` can create the planned workflow; it never provisions resources.
+- **Integrations:** offline generators for GitHub Actions / GitLab CI (`plan → approval → queued apply`), allow-listed Terraform/OpenTofu `plan`/`show`, validated Pulumi preview, an Argo CD spec with automated sync disabled and a minimal Kubernetes Deployment. GitHub HMAC-SHA256 and GitLab token webhooks are verified with `PEACLOUD_WEBHOOK_SECRET` and normalized to a small event summary.
+- **SDK:** `audit_export`, `catalog_templates`, `request_environment`, `workflows`, `create_workflow`, `workflow`, `workflow_status`, `approve_step`, `execute_workflow`, `integrations` and `generate_integration`.
+
+These are planning/approval surfaces only. A real apply path with explicit approval does not exist yet.
+
 ## API overview
 
 | Method | Path | Permission |
@@ -147,6 +173,18 @@ Broken plugins are reported and skipped; they never crash a worker.
 | POST | `/api/worker/run-one` | `worker:control` |
 | GET | `/api/metrics` | `metrics:read` |
 | GET | `/api/audit` | `audit:read` (tenant-filtered) |
+| GET | `/api/audit/export` | `audit:read` (JSON/CSV, tenant-filtered) |
+| GET | `/api/catalog/templates` | `resources:read` |
+| POST | `/api/catalog/request` | `job:create` |
+| GET | `/api/workflows` | `job:read` |
+| POST | `/api/workflows` | `job:create` |
+| GET | `/api/workflows/{wid}` | `job:read` |
+| GET | `/api/workflows/{wid}/status` | `job:read` |
+| POST | `/api/workflows/{wid}/approve` | `job:create` |
+| POST | `/api/workflows/{wid}/execute` | `job:create` (`admin` only for `approved`) |
+| GET | `/api/integrations` | `resources:read` |
+| POST | `/api/integrations/generate` | `resources:read` |
+| POST | `/api/webhooks/{provider}` | signed webhook (`PEACLOUD_WEBHOOK_SECRET`) |
 
 Jobs support `priority` (`low`/`normal`/`high`), `metadata`, `max_attempts` (1–10), idempotency keys, retry backoff, cancellation, and a dead-letter queue.
 

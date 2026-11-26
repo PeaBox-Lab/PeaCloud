@@ -37,7 +37,7 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** third-party plugin works without core changes; CLI/GUI parity for top 10 actions.
 
-## Phase 2 — Real multi-cloud inventory & policy (v0.20.0, weeks 11–18, in progress)
+## Phase 2 — Real multi-cloud inventory & policy (v0.20.0, weeks 11–18, core shipped)
 
 - [x] Read-only AWS (EC2/RDS/S3), Azure (VMs), GCP (Compute) and Kubernetes (pods/namespaces) adapters with lazy SDK imports.
 - [x] Normalized resource model with tags, extra metadata, source attribution, tenant filtering and per-provider error isolation.
@@ -49,7 +49,7 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** connect real read-only credentials, scan three clouds, produce an actionable waste/risk report; no writes without approval.
 
-## Phase 3 — Cost-aware operations (v0.21.0, weeks 19–28, in progress)
+## Phase 3 — Cost-aware operations (v0.21.0, weeks 19–28, core shipped)
 
 - [x] FOCUS-style JSON/JSONL billing ingestion with tenant-scoped allocation by team, tag and resource, plus unit costs.
 - [x] Budgets with warning/breach thresholds, anomaly detection, rightsizing recommendations and Infracost-style plan estimates.
@@ -60,14 +60,17 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** costs reconcile with provider consoles; budget alert and CI cost gate; one published savings case study.
 
-## Phase 4 — Self-service platform (v0.22.0, weeks 29–40)
+## Phase 4 — Self-service platform (v0.22.0, weeks 29–40, core shipped)
 
-- Workflow DAG with approvals, rollback and compensation.
-- Service catalog, templates, ephemeral preview environments.
-- Integrations: GitHub Actions, GitLab CI, Terraform/OpenTofu, Pulumi, Argo CD, Kubernetes.
-- Plan → approve → apply for all writes; quotas; SSO/SAML/SCIM; external audit export.
+- [x] Offline tenant-scoped workflow DAG engine with approval gates, resume, dependency skips, rollback/compensation and dry-run default.
+- [x] Service catalog with `preview-env`, `sandbox` and `cost-review` templates, recursive `{input.*}` rendering and `PEACLOUD_QUOTAS` checks. Plans and workflows only; nothing is provisioned.
+- [x] Offline GitHub Actions, GitLab CI, Terraform/OpenTofu, Pulumi, Argo CD and Kubernetes generators, signed GitHub/GitLab webhooks and tenant-scoped JSON/CSV audit export.
+- [ ] Real plan → approve → apply path with an explicit approved apply step. PeaCloud performs no provider mutations today.
+- [ ] Preview environment delivered in under 10 minutes against a real provider with guardrails.
+- [ ] SSO/SAML/SCIM.
+- [ ] External audit export beyond JSON/CSV (durable, hash-chained).
 
-**Exit:** developer self-services a preview environment in under 10 minutes with guardrails.
+**Exit:** developer self-services a preview environment in under 10 minutes with guardrails; the unchecked items above remain external, and no production-readiness claim is made.
 
 ## Phase 5 — AI-native & ecosystem (v1.0, weeks 41–52+)
 

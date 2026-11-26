@@ -1,4 +1,4 @@
-# Security Model — v0.21.0
+# Security Model — v0.22.0
 
 ## Trust boundaries
 
@@ -9,6 +9,9 @@
 - **API → cloud providers:** all adapters are strictly read-only and use ambient SDK credentials. Source specs may not carry secrets; `sources()` returns an allowlisted subset only.
 - **API → SQL:** `POST /api/query` builds a throwaway in-memory SQLite table populated exclusively with the caller's tenant, rejects writes/comments/multiple statements, and caps rows at 1000.
 - **API → cost/budgets:** FOCUS rows, budgets, ledger entries and recommendations are tenant-scoped. `POST /api/costs/estimate` is read-only; expensive jobs need `cost_approved` metadata before enqueue. Rightsizing proposals always require approval and are never executed.
+- **API → workflows/catalog:** workflow and quota stores are tenant-scoped; `POST /api/catalog/request` renders an offline plan and can create a workflow but never provisions resources.
+- **API → audit export:** `GET /api/audit/export` (JSON or CSV) uses the same tenant filter and `audit:read` permission as the audit trail.
+- **Webhook → API:** signatures are checked against `PEACLOUD_WEBHOOK_SECRET` in constant time before the body is parsed; the secret is never logged.
 
 ## Authorization
 
@@ -20,6 +23,16 @@ Permissions are enforced server-side through `require_permission(...)`:
 | operator | viewer + `job:create`, `job:cancel`, `job:retry`, `worker:status` |
 | auditor | `resources:read`, `job:read`, `metrics:read`, `audit:read` |
 | admin | all, including `worker:control`, `tenant:read` |
+
+## Self-service security
+
+- **PeaCloud does not execute provider mutations.** Workflow steps dispatch to offline handlers; catalog requests only render plans; IaC generators emit commands/files for external execution.
+- The workflow store is tenant-scoped: list/get/status/approve/execute cannot observe or act on another tenant's workflows (404 on mismatch).
+- Approval gates block `approval_required` steps until `approve_step` records an approver; execution resumes from the gate. Workflow execution defaults to dry-run, and `approved: true` / `--apply` is honoured only when `principal.role == 'admin'` (`--live` only disables dry-run).
+- Failed steps trigger reverse-topological compensation from `rollback_kind`/`rollback_payload`; compensation uses the same offline executor.
+- Generated Argo CD specs set `syncPolicy.automated` off, so generated configuration never auto-syncs. Generated GitHub Actions/GitLab CI files quote spec inputs and never print secrets.
+- Webhooks require `PEACLOUD_WEBHOOK_SECRET`: GitHub `X-Hub-Signature-256` HMAC-SHA256 and GitLab `X-Gitlab-Token` are compared in constant time; the shared secret is never logged or stored in event details. Bad signatures return 401 and an unconfigured secret returns 503.
+- Audit export remains tenant-scoped and requires `audit:read`; CSV output JSON-encodes nested `details`. The store is still in-memory, so a durable, hash-chained export is not yet available.
 
 ## Current limitations
 
@@ -34,4 +47,5 @@ Permissions are enforced server-side through `require_permission(...)`:
 2. Strong `PEACLOUD_JWT_SECRET`; short-lived tokens.
 3. Redis reachable from API and all workers.
 4. `/api/metrics` and `/api/audit` restricted at the network edge as well as by permission.
-5. Audit export configured once durable storage lands.
+5. `PEACLOUD_WEBHOOK_SECRET` set and webhook ingress restricted; `PEACLOUD_QUOTAS` reviewed per tenant.
+6. Durable, hash-chained audit configured once it lands (JSON/CSV export today is from in-memory storage).

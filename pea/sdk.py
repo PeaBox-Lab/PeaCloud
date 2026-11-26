@@ -203,3 +203,48 @@ class PeaCloudClient:
 
     def audit(self) -> List[Dict[str, Any]]:
         return self._request('GET', 'audit')
+
+    def audit_export(self, format: str = 'json') -> Any:
+        return self._request('GET', 'audit/export', params={'format': format}, raw=format != 'json')
+
+    def catalog_templates(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'catalog/templates')
+
+    def request_environment(self, **payload: Any) -> Dict[str, Any]:
+        return self._request('POST', 'catalog/request', json_body=payload)
+
+    def workflows(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'workflows')
+
+    def create_workflow(self, name: str, steps: List[Dict[str, Any]],
+                        context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return self._request(
+            'POST', 'workflows',
+            json_body={'name': name, 'steps': steps, 'context': context or {}},
+        )
+
+    def workflow(self, workflow_id: str) -> Dict[str, Any]:
+        return self._request('GET', f'workflows/{workflow_id}')
+
+    def workflow_status(self, workflow_id: str) -> Dict[str, Any]:
+        return self._request('GET', f'workflows/{workflow_id}/status')
+
+    def approve_step(self, workflow_id: str, step_id: str,
+                     approver: str = 'user') -> Dict[str, Any]:
+        return self._request(
+            'POST', f'workflows/{workflow_id}/approve',
+            json_body={'step_id': step_id, 'approver': approver},
+        )
+
+    def execute_workflow(self, workflow_id: str, dry_run: bool = True,
+                         approved: bool = False) -> Dict[str, Any]:
+        return self._request(
+            'POST', f'workflows/{workflow_id}/execute',
+            json_body={'dry_run': dry_run, 'approved': approved},
+        )
+
+    def integrations(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'integrations')
+
+    def generate_integration(self, kind: str, spec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return self._request('POST', 'integrations/generate', json_body={'kind': kind, 'spec': spec or {}})
