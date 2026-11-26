@@ -281,6 +281,35 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser('scheduler-stop', help='Stop the background loop')
     sub.add_parser('alerts', help='Show recent delivered alerts')
 
+    sub.add_parser('relationships', help='Show heuristic resource relationship graph')
+    rel_neighbors_cmd = sub.add_parser('rel-neighbors', help='Show neighbors of one resource')
+    rel_neighbors_cmd.add_argument('id')
+    rel_paths_cmd = sub.add_parser('rel-paths', help='Find bounded heuristic paths between resources')
+    rel_paths_cmd.add_argument('source')
+    rel_paths_cmd.add_argument('target')
+    rel_paths_cmd.add_argument('--max-depth', type=int, default=8)
+    sub.add_parser('rel-cycles', help='Show detected relationship cycles')
+    sub.add_parser('discovery-sources', help='List explicitly configured read-only sources')
+    source_create_cmd = sub.add_parser('discovery-source-create', help='Configure a read-only inventory source')
+    source_create_cmd.add_argument('name')
+    source_create_cmd.add_argument('kind', choices=('aws', 'azure', 'gcp', 'kubernetes'))
+    source_create_cmd.add_argument('--account', help='AWS account or organization role')
+    source_create_cmd.add_argument('--subscription', help='Azure subscription')
+    source_create_cmd.add_argument('--project', help='GCP project')
+    source_create_cmd.add_argument('--context', help='Kubernetes context')
+    source_create_cmd.add_argument('--region', help='Optional region/location')
+    source_delete_cmd = sub.add_parser('discovery-source-delete', help='Remove a configured source')
+    source_delete_cmd.add_argument('name')
+    sub.add_parser('discovery-plan', help='Build a read-only multi-account discovery plan')
+    view_access_cmd = sub.add_parser('view-access', help='Show saved-view ownership and sharing')
+    view_access_cmd.add_argument('name')
+    view_share_cmd = sub.add_parser('view-share', help='Set saved-view visibility and shared roles')
+    view_share_cmd.add_argument('name')
+    view_share_cmd.add_argument('--visibility', choices=('private', 'tenant', 'shared'), required=True)
+    view_share_cmd.add_argument('--roles', default='', help='Comma-separated roles for shared visibility')
+    view_claim_cmd = sub.add_parser('view-claim', help='Claim ownership of a saved view')
+    view_claim_cmd.add_argument('name')
+
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
 
@@ -569,6 +598,34 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.scheduler_stop()
     if command == 'alerts':
         return client.alerts()
+    if command == 'relationships':
+        return client.relationship_graph()
+    if command == 'rel-neighbors':
+        return client.relationship_neighbors(args.id)
+    if command == 'rel-paths':
+        return client.relationship_paths(args.source, args.target, args.max_depth)
+    if command == 'rel-cycles':
+        return client.relationship_cycles()
+    if command == 'discovery-sources':
+        return client.discovery_sources()
+    if command == 'discovery-source-create':
+        fields = {}
+        for key in ('account', 'subscription', 'project', 'context', 'region'):
+            value = getattr(args, key)
+            if value:
+                fields[key] = value
+        return client.create_discovery_source(args.name, args.kind, **fields)
+    if command == 'discovery-source-delete':
+        return client.delete_discovery_source(args.name)
+    if command == 'discovery-plan':
+        return client.discovery_plan()
+    if command == 'view-access':
+        return client.view_access(args.name)
+    if command == 'view-share':
+        roles = [item.strip() for item in args.roles.split(',') if item.strip()]
+        return client.share_view(args.name, args.visibility, roles)
+    if command == 'view-claim':
+        return client.claim_view(args.name)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -667,6 +724,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'policy-bundles': ['name', 'version', 'trust', 'enabled'],
         'schedules': ['id', 'kind', 'interval_seconds', 'enabled', 'next_run_at'],
         'alerts': ['id', 'severity', 'title', 'tenant'],
+        'relationships': ['tenant', 'node_count', 'edge_count', 'heuristic'],
+        'rel-neighbors': ['id', 'direction', 'kind', 'related_id'],
+        'rel-cycles': ['cycle'],
+        'discovery-sources': ['name', 'kind', 'tenant', 'scope', 'valid'],
+        'discovery-source-create': ['name', 'kind', 'tenant', 'scope', 'valid'],
+        'discovery-plan': ['tenant', 'source_count', 'supported', 'unsupported'],
+        'view-access': ['name', 'owner', 'visibility', 'shared_with'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

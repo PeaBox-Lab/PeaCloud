@@ -4,7 +4,7 @@ import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
   ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles,
-  Boxes, Download, Bot, Layers, Users, GitCompareArrows, BookOpen, FileCheck, Timer
+  Boxes, Download, Bot, Layers, Users, GitCompareArrows, BookOpen, FileCheck, Timer, Network
 } from 'lucide-react';
 import { PeaCloudClient } from './sdk';
 import './style.css';
@@ -76,6 +76,7 @@ const NAV = [
   ['Drift', Layers, 'resources:read'],
   ['Policy', BookOpen, 'resources:read'],
   ['Evidence', FileCheck, 'resources:read'],
+  ['Context', Network, 'resources:read'],
   ['Schedule', Timer, 'job:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
@@ -174,6 +175,17 @@ function App() {
   const [scheduleRuns, setScheduleRuns] = useState<any[]>([]);
   const [schedulerStatus, setSchedulerStatus] = useState<any>(null);
   const [alertList, setAlertList] = useState<any[]>([]);
+  const [graph, setGraph] = useState<any>(null);
+  const [cycles, setCycles] = useState<any[]>([]);
+  const [discoverySources, setDiscoverySources] = useState<any[]>([]);
+  const [discoveryPlan, setDiscoveryPlan] = useState<any>(null);
+  const [sourceName, setSourceName] = useState('aws-main');
+  const [sourceKind, setSourceKind] = useState('aws');
+  const [sourceAccount, setSourceAccount] = useState('');
+  const [visibleViews, setVisibleViews] = useState<any[]>([]);
+  const [shareName, setShareName] = useState('');
+  const [shareVisibility, setShareVisibility] = useState('tenant');
+  const [shareRoles, setShareRoles] = useState('');
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -733,6 +745,46 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadContext() {
+    try {
+      const [graphData, cycleData, sources, planData, views] = await Promise.all([
+        sdk.relationships(), sdk.relationshipCycles(), sdk.discoverySources(),
+        sdk.discoveryPlan(), api<any[]>('/api/views')
+      ]);
+      setGraph(graphData);
+      setCycles(cycleData || []);
+      setDiscoverySources(sources || []);
+      setDiscoveryPlan(planData);
+      setVisibleViews(views || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function addDiscoverySource() {
+    try {
+      const input: Record<string, unknown> = { name: sourceName, kind: sourceKind };
+      if (sourceKind === 'aws' && sourceAccount) input.account = sourceAccount;
+      if (sourceKind === 'azure' && sourceAccount) input.subscription = sourceAccount;
+      if (sourceKind === 'gcp' && sourceAccount) input.project = sourceAccount;
+      if (sourceKind === 'kubernetes' && sourceAccount) input.context = sourceAccount;
+      await sdk.createDiscoverySource(input);
+      notify('Source configured (read-only plan; no provider queried)');
+      await loadContext();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function shareSelectedView() {
+    try {
+      if (!shareName) throw new Error('Choose a view first');
+      await sdk.shareView(shareName, {
+        visibility: shareVisibility,
+        shared_with: shareRoles.split(',').map((r) => r.trim()).filter(Boolean)
+      });
+      notify('View sharing updated');
+      await loadContext();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -765,7 +817,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.28.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.29.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1430,6 +1482,76 @@ function App() {
           </section>
         )}
 
+        {page === 'Context' && (
+          <section>
+            <div className="title">
+              <h2>Resource context and view sharing</h2>
+              <button onClick={loadContext}><RefreshCw size={15} /> Load</button>
+            </div>
+            <p className="hint">Relationships are inferred heuristically from tags and metadata; they are not authoritative topology. Everything here is read-only and no provider is queried automatically.</p>
+
+            <h3>Heuristic relationship graph</h3>
+            {graph && <pre className="details">{JSON.stringify(graph, null, 2)}</pre>}
+            <h4>Detected cycles</h4>
+            <pre className="details">{cycles.length ? JSON.stringify(cycles, null, 2) : 'none'}</pre>
+
+            <h3>Explicit discovery sources</h3>
+            <div className="enqueue-row">
+              <input value={sourceName} onChange={(e) => setSourceName(e.target.value)} aria-label="Source name" placeholder="Source name" />
+              <select value={sourceKind} onChange={(e) => setSourceKind(e.target.value)} aria-label="Source kind">
+                <option value="aws">aws</option>
+                <option value="azure">azure</option>
+                <option value="gcp">gcp</option>
+                <option value="kubernetes">kubernetes</option>
+              </select>
+              <input value={sourceAccount} onChange={(e) => setSourceAccount(e.target.value)} aria-label="Account or scope" placeholder="account / subscription / project / context" />
+              {can('job:create') && <button onClick={addDiscoverySource}><Network size={15} /> Configure</button>}
+            </div>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Kind</th><th>Scope</th><th>Valid</th></tr></thead>
+              <tbody>
+                {discoverySources.map((source) => (
+                  <tr key={source.name}>
+                    <td>{source.name}</td>
+                    <td>{source.kind}</td>
+                    <td className="details">{JSON.stringify(source.scope || {})}</td>
+                    <td>{source.valid ? 'yes' : 'no'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {discoveryPlan && <pre className="details">{JSON.stringify(discoveryPlan, null, 2)}</pre>}
+
+            <h3>Saved view sharing</h3>
+            <div className="enqueue-row">
+              <select value={shareName} onChange={(e) => setShareName(e.target.value)} aria-label="View to share">
+                <option value="">Select a view</option>
+                {visibleViews.map((view) => <option key={view.name} value={view.name}>{view.name}</option>)}
+              </select>
+              <select value={shareVisibility} onChange={(e) => setShareVisibility(e.target.value)} aria-label="Visibility">
+                <option value="private">private</option>
+                <option value="tenant">tenant</option>
+                <option value="shared">shared</option>
+              </select>
+              <input value={shareRoles} onChange={(e) => setShareRoles(e.target.value)} aria-label="Shared roles" placeholder="viewer,auditor" />
+              {can('job:create') && <button onClick={shareSelectedView}>Apply sharing</button>}
+            </div>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Owner</th><th>Visibility</th><th>Shared with</th></tr></thead>
+              <tbody>
+                {visibleViews.map((view) => (
+                  <tr key={view.name}>
+                    <td>{view.name}</td>
+                    <td>{view.owner || 'unclaimed'}</td>
+                    <td>{view.visibility}</td>
+                    <td>{(view.shared_with || []).join(', ') || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
         {page === 'Apply' && (
           <section>
             <div className="title">
@@ -1622,7 +1744,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.28.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.29.0</b></p>
           </section>
         )}
       </main>

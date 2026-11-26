@@ -20,6 +20,7 @@ from app import budgets as cost_budgets
 from app import catalog
 from app import cost as cost_module
 from app import deployment_modes
+from app import discovery
 from app import drift_rules
 from app import estimates
 from app import evidence
@@ -29,9 +30,11 @@ from app import mcp
 from app import ownership
 from app import policy_bundles
 from app import rightsizing
+from app import relationships
 from app import runbooks
 from app import scheduler
 from app import snapshots
+from app import view_sharing
 from app import sbom
 from app import workflows
 from app.auth import Principal, require_permission
@@ -51,7 +54,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.28.0'
+VERSION = '0.29.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -368,6 +371,19 @@ class ScheduleEnableRequest(BaseModel):
 
 class SchedulerStartRequest(BaseModel):
     poll_seconds: float = 5
+
+
+class DiscoverySourceRequest(BaseModel):
+    name: str
+    kind: str
+    scope: dict = {}
+    description: str = ''
+
+
+class ViewShareRequest(BaseModel):
+    visibility: str
+    shared_with: Optional[list[str]] = None
+    owner: Optional[str] = None
 
 
 @app.get('/api/resources')
@@ -967,7 +983,9 @@ def ownership_costs(principal: Principal = Depends(require_permission('resources
 
 @app.get('/api/views')
 def view_list(principal: Principal = Depends(require_permission('resources:read'))):
-    return ownership.list_views(principal.tenant)
+    return view_sharing.visible_views(
+        principal.tenant, principal.subject, principal.role
+    )
 
 
 @app.post('/api/views')
@@ -989,7 +1007,12 @@ def view_save(body: ViewSaveRequest, request: Request,
 @app.get('/api/views/{name}/run')
 def view_run(name: str, principal: Principal = Depends(require_permission('resources:read'))):
     try:
+        view_sharing.ensure_read(
+            principal.tenant, name, principal.subject, principal.role
+        )
         return ownership.run_view(principal.tenant, name)
+    except view_sharing.SharingError as exc:
+        raise HTTPException(exc.status, str(exc))
     except ownership.OwnershipError as exc:
         raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
 
@@ -997,10 +1020,147 @@ def view_run(name: str, principal: Principal = Depends(require_permission('resou
 @app.delete('/api/views/{name}')
 def view_delete(name: str, request: Request,
                 principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        view_sharing.ensure_write(
+            principal.tenant, name, principal.subject, principal.role
+        )
+    except view_sharing.SharingError as exc:
+        raise HTTPException(exc.status, str(exc))
     if not ownership.delete_view(principal.tenant, name):
         raise HTTPException(404, 'view not found')
     _chained_audit(principal, 'view_deleted', name, {}, request)
     return {'deleted': name, 'tenant': principal.tenant}
+
+
+@app.get('/api/views/{name}/access')
+def view_access(name: str,
+                principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return view_sharing.access(
+            principal.tenant, name, principal.subject, principal.role
+        )
+    except view_sharing.SharingError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.post('/api/views/{name}/share')
+def view_share(name: str, body: ViewShareRequest, request: Request,
+               principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        result = view_sharing.share_view(
+            principal.tenant, name, body.visibility,
+            shared_with=body.shared_with, owner=body.owner,
+            subject=principal.subject, role=principal.role,
+        )
+    except view_sharing.SharingError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'view_shared', name,
+        {'visibility': body.visibility, 'roles': body.shared_with or []}, request,
+    )
+    return result
+
+
+@app.post('/api/views/{name}/claim')
+def view_claim(name: str, request: Request,
+               principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        result = view_sharing.claim_view(
+            principal.tenant, name, principal.subject, principal.role
+        )
+    except view_sharing.SharingError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(principal, 'view_claimed', name, {}, request)
+    return result
+
+
+@app.get('/api/relationships')
+def relationship_graph(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return relationships.build_graph(principal.tenant)
+
+
+@app.get('/api/relationships/neighbors/{resource_id}')
+def relationship_neighbors(
+    resource_id: str,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return relationships.neighbors(principal.tenant, resource_id)
+    except relationships.RelationshipsError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/relationships/paths')
+def relationship_paths(
+    source: str, target: str, max_depth: int = 8,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return relationships.paths(
+            principal.tenant, source, target, max_depth=max_depth
+        )
+    except relationships.RelationshipsError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/relationships/cycles')
+def relationship_cycles(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return relationships.cycles(principal.tenant)
+
+
+@app.get('/api/discovery/sources')
+def discovery_source_list(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return discovery.list_sources(principal.tenant)
+
+
+@app.post('/api/discovery/sources')
+def discovery_source_create(
+    body: DiscoverySourceRequest, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        source = discovery.create_source(
+            principal.tenant, body.name, body.kind,
+            scope=body.scope, description=body.description,
+            admin=(principal.role == 'admin'),
+        )
+    except discovery.DiscoveryError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'discovery_source_created', body.name,
+        {'kind': body.kind}, request,
+    )
+    return source
+
+
+@app.delete('/api/discovery/sources/{name}')
+def discovery_source_delete(
+    name: str, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        deleted = discovery.delete_source(
+            name, principal.tenant, admin=(principal.role == 'admin')
+        )
+    except discovery.DiscoveryError as exc:
+        raise HTTPException(exc.status, str(exc))
+    if not deleted:
+        raise HTTPException(404, 'discovery source not found')
+    _chained_audit(principal, 'discovery_source_deleted', name, {}, request)
+    return {'deleted': name, 'tenant': principal.tenant}
+
+
+@app.post('/api/discovery/plan')
+def discovery_plan(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return discovery.plan(principal.tenant)
 
 
 @app.get('/api/drift-rules')

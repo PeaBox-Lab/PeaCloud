@@ -1,4 +1,4 @@
-# Security Model — v0.28.0
+# Security Model — v0.29.0
 
 ## Trust boundaries
 
@@ -24,6 +24,9 @@
 - **Local state → evidence packs:** `GET /api/evidence/pack` (`resources:read`) assembles a tenant-scoped, point-in-time pack from existing local governance state; `POST /api/evidence/verify` checks format, hash and signature without fetching live state or writing anything. Packs contain no secrets or environment values.
 - **Client → schedules:** schedules and runs are tenant-scoped; create/delete/enable/tick/start/stop require `job:create` and read paths require `job:read`. Nothing starts at import: the daemon loop runs only when `PEACLOUD_SCHEDULER_ENABLED` is truthy and `start()` is invoked. Runners reuse read-only checks and never write to a provider; replay reads recorded runs only.
 - **Scheduler → alert sinks:** findings pass a severity threshold and SHA-256 dedupe with a suppression window. Secret fields are stripped from payloads and the recent-alert buffer is capped at 500. The file sink writes JSONL to `PEACLOUD_ALERT_FILE`; the webhook sink posts HMAC-SHA256 signatures built with `PEACLOUD_APPROVAL_SECRET` only to URLs allowlisted in `PEACLOUD_ALERT_WEBHOOKS`, and refuses delivery when no URL is configured. Webhook HMAC is deployment-local and is not a public-key signature or signed release.
+- **Inventory metadata → relationship graph:** tenant-scoped, stateless and derived on demand from `tags`/`extra` and Kubernetes owner references. Inference is heuristic (`depends_on`, `parent`, owner-ref markers), not authoritative topology; no derived edge is executed on and no provider is contacted.
+- **Client → discovery source config/plan:** `PEACLOUD_DISCOVERY_SOURCES` is an explicit registry; definitions and plans are tenant-scoped. Plans describe scopes that would be queried and installed lazy-loaded read-adapter support only — no automatic refresh, no invented credentials, no granted access and no provider writes or network calls from the module.
+- **Client → saved-view sharing:** views carry `owner`, `visibility` (`private`/`tenant`/`shared`) and a role-gated `shared_with` list. Reads require `resources:read` and are limited to the owner, tenant-visible views or explicitly shared roles; share/claim mutations require `job:create`. No public links or cross-tenant visibility.
 
 ## Authorization
 
@@ -105,6 +108,14 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **Persistence:** `PEACLOUD_SCHEDULE_FILE` stores schedules and recorded runs as JSON; `PEACLOUD_ALERT_FILE` appends JSONL. Both should use restrictive permissions and a tested backup/restore path.
 - This is not SOC2 or any certification, not a production-readiness claim and not compliance assurance. There is still no real LLM/RAG, no hosted BYOC tier, no high-availability topology and no real provider write path.
 
+## Resource context and view sharing security (Phase 11 core preview)
+
+- **Heuristic, not authoritative:** relationship graphs are derived on demand from the caller's tenant inventory tags/metadata and Kubernetes owner references. `depends_on`, `parent` and owner-ref markers are hints for navigation; they do not prove topology, permission or dependency and never trigger an action. The graph is stateless, tenant-scoped and not persisted.
+- **Explicit discovery:** source definitions come from the `PEACLOUD_DISCOVERY_SOURCES` registry or explicit tenant-scoped registration. No credentials are invented, stored as secrets or returned by the plan, no account/project/context is contacted automatically, and the read-only plan only reports scopes and installed lazy-loaded read-adapter support. Plans grant no access and perform no provider writes.
+- **Role-gated sharing:** saved views are readable only to the owner, tenant-visible views or roles explicitly listed in `shared_with`; sharing never creates a public link or a cross-tenant surface. `share` and `claim` require `job:create` and remain tenant-scoped; full identity-driven RBAC with SSO/SAML/SCIM remains open.
+- **Read-only boundary:** all 11 endpoints are read-only with respect to providers. Discovery reuses the existing read-only inventory refresh only if a refresh is explicitly requested later; Phase 10 scheduling stays opt-in and checks remain manual by default.
+- **Retained limits:** no continuous compliance monitoring, autonomous operations, real LLM/RAG, hosted BYOC tier, public-key-signed software releases, SOC2/certification or production-readiness claim is made.
+
 ## Current limitations
 
 - The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
@@ -114,6 +125,9 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Secrets must never appear in job payloads, metadata, errors or audit details, including alert payloads.
 - The Phase 10 scheduler is in-process and opt-in; single-flight is per process and multi-worker HA-safe scheduling is not implemented.
 - Alert webhooks use a deployment-local shared-secret HMAC with allowlisted URLs only; there is no public-key signing, signed release or webhook UI for secret rotation.
+- Relationship inference is heuristic and derived from current inventory metadata; there is no authoritative topology, graph persistence or graph-driven remediation.
+- Discovery is an explicitly configured source registry plus a read-only plan: no credentialed multi-account expansion, automatic refresh or provider call is performed by the module.
+- Saved-view sharing is tenant-scoped and role-gated, not a public link or hosted collaboration service; identity-driven RBAC (SSO/SAML/SCIM) remains open.
 
 ## Production checklist
 
@@ -133,3 +147,5 @@ Permissions are enforced server-side through `require_permission(...)`:
 14. Put `PEACLOUD_SCHEDULE_FILE` and `PEACLOUD_ALERT_FILE` on restricted, backed-up storage if run history and alerts must survive restarts; both are in-memory when unset.
 15. Allowlist every webhook destination in `PEACLOUD_ALERT_WEBHOOKS`, restrict egress/TLS at the proxy and plan receiver updates when rotating `PEACLOUD_APPROVAL_SECRET`; no URL means webhook delivery refuses.
 16. Run the daemon loop on a single worker only until multi-worker HA-safe scheduling exists; scheduled checks are read-only and are not continuous compliance monitoring.
+17. Review every `PEACLOUD_DISCOVERY_SOURCES` entry and keep the registry in backed-up deployment configuration; generate `POST /api/discovery/plan` (`pea discovery-plan`) for review before any explicit read-only refresh. Treat the graph as heuristic and never as an authorization or topology source.
+18. Map `shared_with` roles deliberately and review `GET /api/views/{name}/access` after each `share`/`claim`; keep view sharing tenant-scoped and never expose it as a public link.

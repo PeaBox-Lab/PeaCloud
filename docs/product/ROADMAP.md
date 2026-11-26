@@ -6,9 +6,9 @@ This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.m
 
 PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
 
-## Current status (v0.28.0)
+## Current status (v0.29.0)
 
-Phases 0–10 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.28.0: 900 backend tests passed (1 pre-existing Starlette/httpx warning), frontend typecheck and production build passed, OpenAPI v0.28.0 regenerated with all scheduler/alert paths, Compose config validated and SBOM regenerated.
+Phases 0-11 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.29.0: 1020 backend tests passed (1 pre-existing Starlette/httpx warning), frontend typecheck and production build passed, OpenAPI v0.29.0 regenerated with all relationship/discovery/sharing paths, Compose config validated and SBOM regenerated.
 
 | Phase | Version | Shipped core |
 | --- | --- | --- |
@@ -23,8 +23,9 @@ Phases 0–10 below are **shipped core previews**, each committed on its own bra
 | 8 | v0.26.0 | Manual drift checks, declarative policy bundles |
 | 9 | v0.27.0 | Bundle HMAC attestation, verifiable offline evidence packs |
 | 10 | v0.28.0 | Opt-in schedules and recorded runs, severity-filtered alerts, APIs/SDK/CLI, GUI Schedule page, TypeScript SDK and docs |
+| 11 | v0.29.0 | Heuristic relationship graph/cycles/paths, explicit discovery source registry and read-only plan, tenant-scoped role-gated view sharing, APIs/SDK/CLI, GUI Context page, TypeScript SDK and docs |
 
-**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring.
+**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring. Phase 11 inference is heuristic rather than authoritative topology, discovery is explicit config plus a read-only plan with no automatic provider calls or granted access, and view sharing is role-gated/tenant-scoped, not a public link.
 
 ## Forward roadmap — phases 10–17
 
@@ -42,7 +43,8 @@ The unchecked items repeated in the historical phase sections below are consolid
 **Still open**
 - [ ] Multi-worker HA-safe scheduling (in-process single-flight is per process).
 - [ ] Automatic scheduled drift detection and continuous compliance monitoring.
-- [ ] Public-key signed bundles and external trust authorities.
+- [ ] Public-key signed bundles.
+- [ ] External trust authorities.
 - [ ] OPA/Cedar-compatible policy engines.
 - [ ] Real provider adapters.
 - [ ] SSO/SAML/SCIM.
@@ -52,16 +54,28 @@ The unchecked items repeated in the historical phase sections below are consolid
 
 **Expectations / exit:** criteria remain open — nothing runs unless explicitly enabled, the loop needs the flag plus `start()`, replay is recorded-only, tenant isolation and no provider writes hold; this is opt-in automation, **not** continuous compliance monitoring or automatic drift detection in the default product. All unchecked items above are required before exit.
 
-### Phase 11 — Resource context and view sharing (target v0.29.0)
+### Phase 11 — Resource context and view sharing (v0.29.0, core shipped)
 
 **Goal:** make inventory easier to navigate and share, still read-only.
 
-**Features we want to build**
-- [ ] Relationship maps inferred from tags/metadata (`depends_on`, parent references, Kubernetes owner refs) with cycle detection and read-only graph queries.
-- [ ] Multi-account/project discovery expansion (AWS organizations/roles, Azure subscriptions, GCP projects, Kubernetes contexts) behind explicit configuration.
-- [ ] Saved-view ownership, visibility and role-gated sharing; tenant-scoped.
+**Shipped core**
+- [x] Heuristic relationship graph from tags/metadata (`depends_on`, `parent`, Kubernetes owner refs) with cycle detection and read-only graph/neighbors/bounded-paths/cycles queries.
+- [x] Explicit `PEACLOUD_DISCOVERY_SOURCES` registry plus read-only discovery plan for AWS organization roles, Azure subscriptions, GCP projects and Kubernetes contexts; no automatic refresh, invented credentials or granted access.
+- [x] Saved-view ownership, visibility (`private`/`tenant`/`shared`) and role-gated `shared_with`, with tenant isolation.
+- [x] 11 API endpoints, Python SDK methods, CLI commands, a GUI Context page, a TypeScript SDK and refreshed docs.
 
-**Expectations / exit:** all queries read-only; no cross-tenant leakage; relationship inference documented as heuristic rather than authoritative; no provider writes; graph and share controls exposed in CLI/GUI.
+**Still open**
+- [ ] Public-key signed bundles.
+- [ ] External trust authorities.
+- [ ] OPA/Cedar-compatible policy engines.
+- [ ] Multi-worker HA-safe scheduling.
+- [ ] Real credentialed provider adapters (no automatic multi-account expansion).
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Expectations / exit:** criteria remain open — the shipped core is read-only, tenant-scoped, heuristic/documented as non-authoritative and explicit about discovery; no cross-tenant visibility, public links, provider writes or automatic refresh exists. All unchecked items above and in later phases remain required before exit.
 
 ### Phase 12 — External policy engines and trust tiers (target v0.30.0)
 
@@ -175,7 +189,7 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [x] Normalized resource model with tags, extra metadata, source attribution, tenant filtering and per-provider error isolation.
 - [x] Tenant-scoped findings with six built-in rules and approval-requiring proposed actions; no executions.
 - [x] Strict read-only SQL query interface with `tag()`/`extra()` helpers, CLI command and GUI console.
-- [ ] Multi-account/project discovery expansion; resource relationships and drift snapshots.
+- [ ] Credentialed multi-account/project expansion and authoritative resource relationships (Phase 11 ships explicit source config/plans and heuristic maps only; drift snapshots shipped in Phase 7).
 - [ ] Saved views and ownership maps.
 - [ ] OPA/Cedar or Cloud Custodian-compatible external policy bundles.
 
@@ -249,8 +263,8 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [x] Saved views with allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`), executed as read-only inventory filters; API endpoints, SDK methods, CLI commands and a frontend Drift page.
 - [ ] Automatic scheduled drift detection and notifications.
 - [ ] External policy bundles with OPA/Cedar compatibility.
-- [ ] Resource relationship maps.
-- [ ] Full saved-view sharing/ownership RBAC.
+- [ ] Authoritative resource relationship maps (Phase 11 maps are heuristic).
+- [ ] Full identity-driven saved-view sharing/ownership RBAC beyond Phase 11 role gating (SSO/SAML/SCIM remains open).
 - [ ] Real provider adapters.
 - [ ] SSO/SAML/SCIM.
 - [ ] High availability (HA).
@@ -310,7 +324,8 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [x] 11 API endpoints, Python SDK methods, CLI commands, a GUI Schedule page, a TypeScript SDK and refreshed docs; checks remain manual by default.
 - [ ] Multi-worker HA-safe scheduling.
 - [ ] Automatic scheduled drift detection and continuous compliance monitoring.
-- [ ] Public-key signed bundles and external trust authorities.
+- [ ] Public-key signed bundles.
+- [ ] External trust authorities.
 - [ ] OPA/Cedar-compatible policy engines.
 - [ ] Real provider adapters.
 - [ ] SSO/SAML/SCIM.
@@ -319,6 +334,26 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [ ] Three design partners in production.
 
 **Exit:** criteria remain open — automation is opt-in only (flag plus explicit `start()`), replay is recorded-only, tenant isolation and no provider writes hold; this is not continuous compliance monitoring, a signed release, hosted BYOC, real LLM/RAG or production readiness. All unchecked items above are required before exit.
+
+## Phase 11 — Resource context and view sharing (v0.29.0, core shipped)
+
+**Goal:** read-only heuristic relationship context, explicit multi-account discovery plans and tenant-scoped role-gated view sharing.
+
+- [x] `app/relationships.py`: tenant-scoped graph derived on demand from current inventory `tags`/`extra` and Kubernetes owner references (`depends_on`, `parent`, owner-ref markers), with cycle detection and full graph/neighbors/bounded-paths/cycles queries; stateless, not persisted, no provider calls and heuristic rather than authoritative topology.
+- [x] `app/discovery.py`: explicit, validated `PEACLOUD_DISCOVERY_SOURCES` registry and tenant-scoped source definitions for AWS organization roles, Azure subscriptions, GCP projects and Kubernetes contexts; read-only plan reports scopes and installed lazy-loaded read-adapter support without automatic refresh, invented credentials, granted access or provider writes.
+- [x] `app/view_sharing.py`: saved-view `owner`, `visibility` (`private`/`tenant`/`shared`) and role-gated `shared_with` with tenant isolation; reads limited to owner/tenant-visible/shared roles and share/claim mutations requiring `job:create` — no public link or hosted collaboration service.
+- [x] 11 API endpoints, Python SDK methods, CLI commands, a GUI Context page, a TypeScript SDK and refreshed docs; Phase 10 scheduling remains opt-in and checks remain manual by default.
+- [ ] Public-key signed bundles.
+- [ ] External trust authorities.
+- [ ] OPA/Cedar-compatible policy engines.
+- [ ] Multi-worker HA-safe scheduling.
+- [ ] Real credentialed provider adapters (no automatic multi-account expansion).
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Exit:** criteria remain open — inference is heuristic, discovery is explicit and plan-only, and sharing is tenant-scoped/role-gated with no cross-tenant visibility, provider writes, public links or automatic refresh. No continuous compliance monitoring, autonomous operations, real LLM/RAG, hosted BYOC, signed release or production-readiness claim is made. All unchecked items above are required before exit.
 
 ## Anti-goals
 

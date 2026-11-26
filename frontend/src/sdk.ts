@@ -148,6 +148,59 @@ export class PeaCloudClient {
   evidencePack(): Promise<Record<string, unknown>> {
     return this.request('/api/evidence/pack');
   }
+
+  relationships(): Promise<Record<string, unknown>> {
+    return this.request('/api/relationships');
+  }
+
+  relationshipNeighbors(resourceId: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/relationships/neighbors/${encodeURIComponent(resourceId)}`);
+  }
+
+  relationshipPaths(source: string, target: string, maxDepth = 8): Promise<unknown[][]> {
+    const query = new URLSearchParams({
+      source, target, max_depth: String(maxDepth),
+    });
+    return this.request(`/api/relationships/paths?${query.toString()}`);
+  }
+
+  relationshipCycles(): Promise<unknown[][]> {
+    return this.request('/api/relationships/cycles');
+  }
+
+  discoverySources(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/discovery/sources');
+  }
+
+  createDiscoverySource(input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/discovery/sources', {
+      method: 'POST', body: JSON.stringify(input),
+    });
+  }
+
+  deleteDiscoverySource(name: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/discovery/sources/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  }
+
+  discoveryPlan(): Promise<Record<string, unknown>> {
+    return this.request('/api/discovery/plan', { method: 'POST', body: '{}' });
+  }
+
+  viewAccess(name: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/views/${encodeURIComponent(name)}/access`);
+  }
+
+  shareView(name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request(`/api/views/${encodeURIComponent(name)}/share`, {
+      method: 'POST', body: JSON.stringify(input),
+    });
+  }
+
+  claimView(name: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/views/${encodeURIComponent(name)}/claim`, {
+      method: 'POST', body: '{}',
+    });
+  }
 }
 
 export default PeaCloudClient;

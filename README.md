@@ -1,8 +1,8 @@
-# PeaCloud v0.28.0 — Developer Preview
+# PeaCloud v0.29.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, tenant-scoped inventory snapshots with drift diffs, tag-derived ownership maps, saved read-only views, manual drift-rule checks, declarative policy bundles evaluated offline, deployment-local bundle attestation, verifiable offline governance evidence packs, opt-in scheduling of read-only checks with severity-filtered alert sinks, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, tenant-scoped inventory snapshots with drift diffs, tag-derived ownership maps, saved read-only views, manual drift-rule checks, declarative policy bundles evaluated offline, deployment-local bundle attestation, verifiable offline governance evidence packs, opt-in scheduling of read-only checks with severity-filtered alert sinks, heuristic resource context maps with read-only discovery plans, role-gated saved-view sharing, a CLI and a Python SDK.
 
-> **Status:** Phase 10 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. Snapshots, diffs, ownership maps and saved views are explicit, local and read-only: snapshots are point-in-time copies of the current inventory, diffs never poll providers and views only filter inventory. Drift checks and policy bundles are invoked explicitly: rules and bundles are deterministic and read-only, checks are manual and proposed actions are never executed. Checks remain manual by default: Phase 10 scheduling is opt-in only — the background loop starts only when `PEACLOUD_SCHEDULER_ENABLED` is truthy and `start()` is explicitly invoked — and it reuses read-only checks rather than providing automatic drift detection in the default product. There is no OPA/Cedar-compatible execution or external policy engine. The hash-chained audit export is not a compliance certification. Bundle and evidence-pack attestation use deployment-local HMAC with the existing `PEACLOUD_APPROVAL_SECRET` shared secret: this is not a signed software release, a public-key/third-party signature, SOC2 or any certification, and it is not production readiness. Evidence packs are point-in-time JSON assembled on demand from already-shipped local state; they are not collected continuously and involve no provider write, network call or external policy engine. Bundle attestation is advisory by default and is only enforced when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy.
+> **Status:** Phase 11 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. Snapshots, diffs, ownership maps and saved views are explicit, local and read-only: snapshots are point-in-time copies of the current inventory, diffs never poll providers and views only filter inventory. Drift checks and policy bundles are invoked explicitly: rules and bundles are deterministic and read-only, checks are manual and proposed actions are never executed. Checks remain manual by default: Phase 10 scheduling is opt-in only — the background loop starts only when `PEACLOUD_SCHEDULER_ENABLED` is truthy and `start()` is explicitly invoked — and it reuses read-only checks rather than providing automatic drift detection in the default product. There is no OPA/Cedar-compatible execution or external policy engine. The hash-chained audit export is not a compliance certification. Bundle and evidence-pack attestation use deployment-local HMAC with the existing `PEACLOUD_APPROVAL_SECRET` shared secret: this is not a signed software release, a public-key/third-party signature, SOC2 or any certification, and it is not production readiness. Evidence packs are point-in-time JSON assembled on demand from already-shipped local state; they are not collected continuously and involve no provider write, network call or external policy engine. Bundle attestation is advisory by default and is only enforced when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy. Resource context is read-only: relationships are heuristic markers derived on demand from inventory tags/metadata and Kubernetes owner references, not authoritative topology; discovery sources are explicitly configured and plans only describe what would be queried, with no automatic provider calls, invented credentials or granted access; saved-view sharing is tenant-scoped and role-gated, not a public link or hosted collaboration service.
 
 ## Quick start (Docker)
 
@@ -39,6 +39,8 @@ Self-service quotas come from `PEACLOUD_QUOTAS` (JSON array, e.g. `[{"tenant":"d
 `PEACLOUD_APPROVAL_SECRET` is the shared secret for MCP/apply approval tokens, bundle attestation and evidence-pack attestation. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. Rotating it invalidates previously issued attestations. The secret is never logged and is never included in evidence packs. `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` (default `false`) optionally enforces bundle attestation; leave it off unless attestations are issued in the same deployment. HMAC attestation is deployment-local, not a signed release or third-party signature. `PEACLOUD_ALLOW_APPLY` (default `false`) gates mutating apply adapters and must be combined with explicit approval and `confirm=true`; leave it false until a real adapter exists. `PEACLOUD_AUDIT_CHAIN_FILE` optionally persists the hash-chained audit export to a path; when unset the chain is in-memory only. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`). `PEACLOUD_SNAPSHOT_FILE` optionally persists snapshots to a durable JSON file; when unset, snapshots are in-memory only. `PEACLOUD_DRIFT_RULES` optionally loads custom drift rule specs from a JSON list; when unset, only the built-in rules are available.
 
 `PEACLOUD_SCHEDULER_ENABLED` (default `false`) gates the opt-in scheduler: no thread starts at import and `start()` only runs a loop when it is truthy. `PEACLOUD_SCHEDULE_FILE` optionally persists tenant schedules and recorded runs as JSON (in-memory when unset). `PEACLOUD_ALERT_FILE` optionally appends alerts as JSONL; `PEACLOUD_ALERT_WEBHOOKS` is an optional JSON list of allowlisted webhook URLs signed with the existing `PEACLOUD_APPROVAL_SECRET` (no URL means webhook delivery refuses). `PEACLOUD_ALERT_SUPPRESSION_SECONDS` (default 300) sets the SHA-256 dedupe suppression window; secret fields are stripped from payloads and the in-memory recent-alert buffer is capped at 500.
+
+`PEACLOUD_DISCOVERY_SOURCES` is an optional JSON list of explicitly configured read-only source definitions (AWS organization roles, Azure subscriptions, GCP projects and Kubernetes contexts); empty means none are configured. Definitions are validated and tenant-scoped, and the discovery plan describes which accounts/projects/contexts would be queried and whether an installed lazy-loaded read adapter supports each. It performs no automatic refresh, invents no credentials, grants no access and makes no provider calls; any later refresh reuses the existing read-only inventory refresh path.
 
 ## Authentication
 
@@ -171,6 +173,26 @@ python -m pea --role operator --tenant demo alerts
 python -m pea --role operator --tenant demo schedule-delete SCHEDULE_ID
 ```
 
+```bash
+# resource context and view sharing (Phase 11 core preview)
+python -m pea --role operator --tenant demo relationships
+python -m pea --role operator --tenant demo rel-neighbors RESOURCE_ID
+python -m pea --role operator --tenant demo rel-paths SOURCE_ID TARGET_ID --max-depth 8
+python -m pea --role operator --tenant demo rel-cycles
+python -m pea --role operator --tenant demo discovery-sources
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --account ACCOUNT_ID
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --subscription SUBSCRIPTION_ID
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --project PROJECT_ID
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --context CONTEXT_NAME
+python -m pea --role operator --tenant demo discovery-source-delete NAME
+python -m pea --role operator --tenant demo discovery-plan
+python -m pea --role operator --tenant demo view-access NAME
+python -m pea --role operator --tenant demo view-share NAME --visibility shared --roles operator,auditor
+python -m pea --role operator --tenant demo view-claim NAME
+```
+
+`KIND` selects the configured source type; use `--account`, `--subscription`, `--project` or `--context` as appropriate. Relationships and plans are read-only; sharing and claim mutations require `job:create`.
+
 ```python
 from pea import PeaCloudClient
 
@@ -244,6 +266,15 @@ Opt-in automation of existing read-only checks — not continuous compliance mon
 - **Control:** `POST /api/scheduler/tick` (`pea scheduler-tick`) processes due schedules as a manual tick. The daemon loop starts only when `PEACLOUD_SCHEDULER_ENABLED` is truthy **and** `start()` is invoked via `POST /api/scheduler/start` or `pea scheduler-start`; `GET /api/scheduler/status` reports loop state, and `POST /api/scheduler/stop` stops it.
 - **Alerts:** severity-threshold filtered and SHA-256 deduplicated with a `PEACLOUD_ALERT_SUPPRESSION_SECONDS` window. The file sink appends JSONL to `PEACLOUD_ALERT_FILE`; the webhook sink posts to URLs allowlisted in `PEACLOUD_ALERT_WEBHOOKS` with HMAC-SHA256 signatures reusing `PEACLOUD_APPROVAL_SECRET` (no URL means no delivery). Secret fields are stripped and the in-memory recent-alert buffer is capped at 500.
 - **Scope:** runners reuse the existing read-only functions; no provider writes, no autonomous remediation and no external policy engine. Python SDK: `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop`, `alerts`. A frontend Schedule page and a TypeScript SDK expose the same surfaces.
+
+## Resource context and view sharing
+
+Read-only, tenant-scoped and explicit — no provider writes or network calls from these modules.
+
+- **Relationships (heuristic):** `GET /api/relationships` derives a graph on demand from current inventory `tags`/`extra` and Kubernetes owner references using `depends_on`, `parent` and owner-ref markers. `GET /api/relationships/neighbors/{resource_id}`, `GET /api/relationships/paths?source=...&target=...` (optional `max_depth`) and `GET /api/relationships/cycles` query that graph, including cycle detection. This is a navigation hint, not authoritative topology; the graph is stateless and is not persisted.
+- **Discovery:** `PEACLOUD_DISCOVERY_SOURCES` defines an explicit, validated, tenant-scoped registry of AWS organization roles, Azure subscriptions, GCP projects and Kubernetes contexts. `GET`/`POST /api/discovery/sources` and `DELETE /api/discovery/sources/{name}` manage definitions; `POST /api/discovery/plan` reports which accounts/projects/contexts would be queried and whether an installed lazy-loaded read adapter supports each. No refresh runs automatically, no credentials are invented and no access is granted.
+- **View sharing:** saved views gain `owner`, `visibility` (`private`/`tenant`/`shared`) and a role-gated `shared_with` list. `GET /api/views/{name}/access` reports access, `POST /api/views/{name}/share` updates visibility/sharing and `POST /api/views/{name}/claim` assigns ownership. Reads are limited to the owner, tenant-visible views or explicitly shared roles; mutations require `job:create`. This is not a public link or a hosted collaboration service.
+- **Surfaces:** Python SDK methods are `relationship_graph`, `relationship_neighbors`, `relationship_paths`, `relationship_cycles`, `discovery_sources`, `create_discovery_source`, `delete_discovery_source`, `discovery_plan`, `view_access`, `share_view` and `claim_view`. The CLI commands above, a frontend Context page and TypeScript SDK methods mirror them.
 
 ## Cost-aware operations
 
@@ -382,12 +413,23 @@ Tenant-scoped plans and a durable hash-chained audit export; not a provider writ
 | POST | `/api/scheduler/start` | `job:create` |
 | POST | `/api/scheduler/stop` | `job:create` |
 | GET | `/api/alerts` | `job:read` |
+| GET | `/api/relationships` | `resources:read` |
+| GET | `/api/relationships/neighbors/{resource_id}` | `resources:read` |
+| GET | `/api/relationships/paths` | `resources:read` |
+| GET | `/api/relationships/cycles` | `resources:read` |
+| GET | `/api/discovery/sources` | `resources:read` |
+| POST | `/api/discovery/sources` | `job:create` |
+| DELETE | `/api/discovery/sources/{name}` | `job:create` |
+| POST | `/api/discovery/plan` | `resources:read` |
+| GET | `/api/views/{name}/access` | `resources:read` |
+| POST | `/api/views/{name}/share` | `job:create` |
+| POST | `/api/views/{name}/claim` | `job:create` |
 
 Jobs support `priority` (`low`/`normal`/`high`), `metadata`, `max_attempts` (1–10), idempotency keys, retry backoff, cancellation, and a dead-letter queue.
 
 ## Roadmap
 
-The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit → drift, ownership and saved views → manual drift checks and declarative policy bundles → deployment-local bundle attestation and offline evidence packs → opt-in scheduling and severity-filtered alerts.
+The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit → drift, ownership and saved views → manual drift checks and declarative policy bundles → deployment-local bundle attestation and offline evidence packs → opt-in scheduling and severity-filtered alerts → heuristic resource context with read-only discovery plans and role-gated view sharing.
 
 ## License
 

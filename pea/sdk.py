@@ -477,3 +477,54 @@ class PeaCloudClient:
 
     def alerts(self) -> List[Dict[str, Any]]:
         return self._request('GET', 'alerts')
+
+    def relationship_graph(self) -> Dict[str, Any]:
+        return self._request('GET', 'relationships')
+
+    def relationship_neighbors(self, resource_id: str) -> Dict[str, Any]:
+        return self._request(
+            'GET', f'relationships/neighbors/{resource_id}'
+        )
+
+    def relationship_paths(
+        self, source: str, target: str, max_depth: int = 8
+    ) -> List[List[str]]:
+        return self._request('GET', 'relationships/paths', params={
+            'source': source, 'target': target, 'max_depth': max_depth,
+        })
+
+    def relationship_cycles(self) -> List[List[str]]:
+        return self._request('GET', 'relationships/cycles')
+
+    def discovery_sources(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'discovery/sources')
+
+    def create_discovery_source(
+        self, name: str, kind: str, **fields: Any
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {'name': name, 'kind': kind}
+        body.update(fields)
+        return self._request('POST', 'discovery/sources', json_body=body)
+
+    def delete_discovery_source(self, name: str) -> Dict[str, Any]:
+        return self._request('DELETE', f'discovery/sources/{name}')
+
+    def discovery_plan(self) -> Dict[str, Any]:
+        return self._request('POST', 'discovery/plan', json_body={})
+
+    def view_access(self, name: str) -> Dict[str, Any]:
+        return self._request('GET', f'views/{name}/access')
+
+    def share_view(
+        self, name: str, visibility: str, shared_with: Optional[List[str]] = None,
+        owner: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {'visibility': visibility}
+        if shared_with is not None:
+            body['shared_with'] = shared_with
+        if owner is not None:
+            body['owner'] = owner
+        return self._request('POST', f'views/{name}/share', json_body=body)
+
+    def claim_view(self, name: str) -> Dict[str, Any]:
+        return self._request('POST', f'views/{name}/claim', json_body={})

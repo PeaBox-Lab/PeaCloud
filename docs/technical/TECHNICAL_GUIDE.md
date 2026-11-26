@@ -1,4 +1,4 @@
-# Technical Guide — v0.28.0
+# Technical Guide — v0.29.0
 
 ## Components
 
@@ -38,6 +38,9 @@
 | Evidence packs | Deterministic point-in-time offline governance packs and verification | `app/evidence.py` |
 | Scheduler | Tenant-scoped opt-in schedules, recorded runs, single-flight and backoff | `app/scheduler.py` |
 | Alerts | Severity thresholds, SHA-256 dedupe, log/file/webhook sinks | `app/alerts.py` |
+| Relationships | Tenant-scoped heuristic graph derived on demand from inventory metadata | `app/relationships.py` |
+| Discovery | Explicit tenant-scoped source registry and read-only expansion plan | `app/discovery.py` |
+| View sharing | View ownership, visibility and role-gated tenant-scoped sharing | `app/view_sharing.py` |
 
 ## Configuration
 
@@ -66,6 +69,7 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_ALERT_FILE`: optional path for JSONL alert output; unset means alerts are in-memory only (recent buffer capped at 500).
 - `PEACLOUD_ALERT_WEBHOOKS`: optional JSON list of allowlisted webhook URLs; webhook delivery refuses when no URL is configured. Signatures reuse `PEACLOUD_APPROVAL_SECRET`.
 - `PEACLOUD_ALERT_SUPPRESSION_SECONDS`: default 300; SHA-256 alert dedupe suppression window.
+- `PEACLOUD_DISCOVERY_SOURCES`: optional JSON list of explicitly configured read-only source definitions (AWS organization roles, Azure subscriptions, GCP projects, Kubernetes contexts); empty means none configured. No credentials are invented and no provider is called automatically.
 
 ## Queue semantics
 
@@ -116,6 +120,14 @@ This surface starts no background loop and collects no continuous evidence; opt-
 Runners reuse the existing read-only check functions — no provider writes, no external policy engine and no autonomous remediation. This is opt-in automation of manual checks, not continuous compliance monitoring or automatic drift detection in the default product; multi-worker HA-safe scheduling is not implemented.
 
 `app/alerts.py` filters findings by a per-schedule severity threshold and deduplicates by SHA-256 within `PEACLOUD_ALERT_SUPPRESSION_SECONDS` (default 300). The `log` sink emits structured records, the `file` sink appends JSONL to `PEACLOUD_ALERT_FILE`, and the `webhook` sink posts HMAC-SHA256-signed payloads to URLs allowlisted in `PEACLOUD_ALERT_WEBHOOKS` using `PEACLOUD_APPROVAL_SECRET`; no URL means delivery refuses. Secret fields are stripped from payloads and the in-memory recent-alert buffer is capped at 500. Webhook HMAC is deployment-local, not a public-key signature or signed release, and the app makes no other network calls.
+
+## Resource context execution model
+
+`app/relationships.py` builds a tenant-scoped graph on demand from the caller's current inventory: `tags`/`extra` markers (`depends_on`, `parent`) and Kubernetes owner references. It detects cycles and exposes the full graph, neighbors, bounded paths (optional `max_depth`) and cycles. The module is stateless and derived on demand — no persistence, no provider calls and no authoritative topology claim; relationships are heuristic navigation hints only.
+
+`app/discovery.py` validates and stores explicitly configured tenant-scoped source definitions from `PEACLOUD_DISCOVERY_SOURCES` (AWS organization roles, Azure subscriptions, GCP projects, Kubernetes contexts) plus API-created entries. `discovery_plan()` reports which accounts/projects/contexts would be queried and whether an installed lazy-loaded read adapter supports each. It starts no refresh, invents no credentials, grants no access and performs no provider writes or network calls from the module. Any later refresh reuses the existing read-only inventory refresh path; Phase 10 scheduling remains opt-in and manual checks remain the default.
+
+`app/view_sharing.py` adds `owner`, `visibility` (`private`/`tenant`/`shared`) and a role-gated `shared_with` list to saved views, with tenant isolation across all reads and mutations. Access is limited to the owner, tenant-visible views or explicitly shared roles; share/claim mutations require `job:create`. There is no public link, hosted collaboration service or cross-tenant visibility. The API, Python SDK/CLI, frontend Context page and TypeScript SDK mirror these surfaces.
 
 ## Local verification
 

@@ -134,6 +134,17 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | POST | `/api/scheduler/start` | `job:create` | Start the daemon loop (requires `PEACLOUD_SCHEDULER_ENABLED`) |
 | POST | `/api/scheduler/stop` | `job:create` | Stop the daemon loop |
 | GET | `/api/alerts` | `job:read` | Recent tenant alerts filtered by severity threshold |
+| GET | `/api/relationships` | `resources:read` | Heuristic tenant graph derived on demand from current inventory metadata |
+| GET | `/api/relationships/neighbors/{resource_id}` | `resources:read` | Neighbors of one resource in the derived graph |
+| GET | `/api/relationships/paths` | `resources:read` | Bounded paths between `source` and `target` (optional `max_depth`) |
+| GET | `/api/relationships/cycles` | `resources:read` | Cycles detected in the derived graph |
+| GET | `/api/discovery/sources` | `resources:read` | Tenant-scoped explicitly configured source definitions |
+| POST | `/api/discovery/sources` | `job:create` | Validate and store a source definition from `{name, kind, ...fields}` |
+| DELETE | `/api/discovery/sources/{name}` | `job:create` | Delete a tenant source definition |
+| POST | `/api/discovery/plan` | `resources:read` | Read-only plan of which scopes would be queried and adapter support |
+| GET | `/api/views/{name}/access` | `resources:read` | Effective owner/visibility/shared-role access for the caller |
+| POST | `/api/views/{name}/share` | `job:create` | Set `{visibility, shared_with, owner?}` on a tenant view |
+| POST | `/api/views/{name}/claim` | `job:create` | Claim ownership of a tenant view for the caller |
 
 ### Enqueue parameters
 
@@ -254,9 +265,19 @@ Opt-in automation of existing read-only checks — not continuous compliance mon
 
 CLI equivalents: `schedules`, `schedule-create KIND --interval SECONDS [--sinks ...] [--threshold LEVEL] [--description TEXT]`, `schedule ID`, `schedule-delete ID`, `schedule-enable ID`, `schedule-disable ID`, `scheduler-status`, `scheduler-tick`, `scheduler-start`, `scheduler-stop` and `alerts`. SDK methods: `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop` and `alerts`; a TypeScript SDK and a GUI Schedule page mirror these surfaces.
 
+### Resource context and view sharing (Phase 11 core preview)
+
+Read-only with respect to providers, tenant-scoped and explicit throughout: no provider writes, no network calls from these modules and no automatic refresh.
+
+1. **Graph → neighbors/paths/cycles:** `GET /api/relationships` derives a stateless graph on demand from the caller's current inventory `tags`/`extra` and Kubernetes owner references using `depends_on`, `parent` and owner-ref markers; it detects cycles and is never persisted. `GET /api/relationships/neighbors/{resource_id}` returns one node's neighbors. `GET /api/relationships/paths?source=ID&target=ID&max_depth=N` returns bounded paths (`max_depth` is optional); `GET /api/relationships/cycles` returns detected cycles. Inference is heuristic: these are navigation hints, not authoritative topology, and no derived relationship triggers an action.
+2. **Source config → plan:** `GET /api/discovery/sources` lists tenant definitions from the explicit `PEACLOUD_DISCOVERY_SOURCES` registry and API-created entries. `POST /api/discovery/sources` takes `{name, kind, ...fields}` (`account`, `subscription`, `project` or `context` as appropriate), validates and stores the definition; `DELETE /api/discovery/sources/{name}` removes it. `POST /api/discovery/plan` returns a read-only description of which AWS organization roles/accounts, Azure subscriptions, GCP projects and Kubernetes contexts would be queried and whether an installed lazy-loaded read adapter supports each. It makes no provider call, invents no credential, grants no access and starts no refresh; any later refresh reuses the existing read-only inventory refresh.
+3. **View claim/share/access:** saved views carry `owner`, `visibility` (`private`/`tenant`/`shared`) and a role-gated `shared_with` list. `POST /api/views/{name}/claim` assigns ownership to the caller; `POST /api/views/{name}/share` takes `{visibility, shared_with, owner?}`. `GET /api/views/{name}/access` reports the caller's effective access. Reads require `resources:read` and are limited to the owner, tenant-visible views or explicitly shared roles; share and claim mutations require `job:create`. Tenant isolation applies throughout; this is not a public link or a hosted collaboration service.
+
+CLI equivalents: `relationships`, `rel-neighbors ID`, `rel-paths SOURCE TARGET [--max-depth N]`, `rel-cycles`, `discovery-sources`, `discovery-source-create NAME KIND --account/--subscription/--project/--context`, `discovery-source-delete NAME`, `discovery-plan`, `view-access NAME`, `view-share NAME --visibility LEVEL --roles a,b` and `view-claim NAME`. SDK methods: `relationship_graph`, `relationship_neighbors`, `relationship_paths`, `relationship_cycles`, `discovery_sources`, `create_discovery_source`, `delete_discovery_source`, `discovery_plan`, `view_access`, `share_view` and `claim_view`; a Context page and TypeScript SDK mirror these surfaces.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–10); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle`, `delete_policy_bundle`, `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack`, `verify_evidence_pack`, `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop` and `alerts`:
+Everything above is available through the `pea` CLI (Phases 1–11); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle`, `delete_policy_bundle`, `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack`, `verify_evidence_pack`, `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop`, `alerts`, `relationship_graph`, `relationship_neighbors`, `relationship_paths`, `relationship_cycles`, `discovery_sources`, `create_discovery_source`, `delete_discovery_source`, `discovery_plan`, `view_access`, `share_view` and `claim_view`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -337,6 +358,20 @@ python -m pea --role operator --tenant demo scheduler-start
 python -m pea --role operator --tenant demo scheduler-stop
 python -m pea --role operator --tenant demo alerts
 python -m pea --role operator --tenant demo schedule-delete SCHEDULE_ID
+python -m pea --role operator --tenant demo relationships
+python -m pea --role operator --tenant demo rel-neighbors RESOURCE_ID
+python -m pea --role operator --tenant demo rel-paths SOURCE_ID TARGET_ID --max-depth 8
+python -m pea --role operator --tenant demo rel-cycles
+python -m pea --role operator --tenant demo discovery-sources
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --account ACCOUNT_ID
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --subscription SUBSCRIPTION_ID
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --project PROJECT_ID
+python -m pea --role operator --tenant demo discovery-source-create NAME KIND --context CONTEXT_NAME
+python -m pea --role operator --tenant demo discovery-source-delete NAME
+python -m pea --role operator --tenant demo discovery-plan
+python -m pea --role operator --tenant demo view-access NAME
+python -m pea --role operator --tenant demo view-share NAME --visibility shared --roles operator,auditor
+python -m pea --role operator --tenant demo view-claim NAME
 python -m pea --json metrics
 ```
 

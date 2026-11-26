@@ -1,4 +1,4 @@
-# Deployment Guide — v0.28.0
+# Deployment Guide — v0.29.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 
@@ -70,6 +70,14 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - **Single-flight caveat:** single-flight and backoff are per tenant/schedule within one process. With multiple API workers running the loop, each worker can fire the same due schedule; keep the daemon loop on one worker until multi-worker HA-safe scheduling exists, or coordinate ticks externally.
 - **Scope:** opt-in automation of read-only checks only — not production readiness, SOC2, signed releases, hosted BYOC, real LLM/RAG, external policy engines or provider writes.
 
+## Resource context and view sharing (Phase 11 core preview)
+
+- **Configure sources explicitly:** set `PEACLOUD_DISCOVERY_SOURCES` to a reviewed JSON list of source definitions (AWS organization roles, Azure subscriptions, GCP projects, Kubernetes contexts), or leave it empty for none. The registry validates and stores tenant-scoped definitions; it invents no credentials, grants no access and calls no provider automatically.
+- **Source placement and backup:** keep the registry in deployment configuration (`.env`/Compose/secret manager), restrict access to it, and include it in config backups and restore tests. Definitions added through `POST /api/discovery/sources` are tenant-scoped application state; re-create them from a reviewed source-of-truth list after a restart. No new secret is required.
+- **Validate plans before enabling anything:** generate `POST /api/discovery/plan` (`pea discovery-plan`) and review which accounts/projects/contexts would be queried and whether an installed lazy-loaded read adapter supports each. The plan performs no refresh, no provider call and no write; any later inventory refresh reuses the existing read-only refresh path. Phase 10 scheduling stays opt-in (`PEACLOUD_SCHEDULER_ENABLED` plus explicit `start()`) and manual checks remain the default.
+- **Treat relationships as hints:** `GET /api/relationships`, neighbors, bounded paths and cycles are derived on demand from current inventory `tags`/`extra` and Kubernetes owner references (`depends_on`, `parent`, owner-ref markers). They are heuristic, stateless and not authoritative topology; do not use them as an authorization or change-trigger source.
+- **Map sharing roles deliberately:** saved views have `owner`, `visibility` (`private`/`tenant`/`shared`) and a role allowlist in `shared_with`. Reads are limited to the owner, tenant-visible views or explicitly shared roles; `share`/`claim` mutations require `job:create`. Review `GET /api/views/{name}/access` (`pea view-access NAME`) after changes and never expose a public link or hosted collaboration surface.
+
 ## Known gaps before internet exposure
 
 - The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
@@ -84,5 +92,8 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - No multi-worker HA-safe scheduling: Phase 10 single-flight is per process, so do not enable the daemon loop on several workers without external coordination.
 - No public-key-signed webhook or release signing; alert webhooks use deployment-local HMAC with a shared secret and allowlisted URLs.
 - No compliance certification or autonomous operations: opt-in schedules do not make this a continuous monitoring or SOC2-ready system.
+- No credentialed multi-account/project expansion or authoritative topology: Phase 11 ships an explicit source registry, a read-only plan and heuristic metadata-derived relationships only.
+- No public or hosted view-sharing service and no external identity integration (SSO/SAML/SCIM): sharing is tenant-scoped and role-gated, with mutations requiring `job:create`.
+- No continuous monitoring from discovery or relationship features: they derive or describe state on demand and make no provider calls, writes or automatic refresh.
 
 Track these in [`docs/product/ROADMAP.md`](../product/ROADMAP.md).
