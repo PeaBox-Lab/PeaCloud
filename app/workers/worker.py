@@ -10,8 +10,13 @@ if str(_project_root) not in sys.path:
 import time
 import os
 import signal
+import logging
+
+logger = logging.getLogger(__name__)
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict
+from app.budgets import cost_ledger
+from app.estimates import estimate_job
 from app.jobs import queue
 from app.observability import log_event
 from app.handlers import execute, get_handler, list_handlers, registry
@@ -48,7 +53,22 @@ def process_one():
 
         metadata = j.get('metadata') or {}
         dry_run = bool(metadata.get('dry_run')) or os.getenv('PEACLOUD_DRY_RUN', '').lower() in {'1', 'true', 'yes', 'on'}
+        started = time.time()
         result = execute(kind, j['payload'], dry_run=dry_run)
+        try:
+            preview = estimate_job(kind, metadata)
+            # Offline handlers have no external meter; the deterministic estimate
+            # is recorded as both estimated and actual spend for reconciliation.
+            cost_ledger.record(
+                str(j['payload'].get('tenant', 'unknown')),
+                str(j['id']),
+                kind,
+                preview['estimated_usd'],
+                preview['estimated_usd'],
+            )
+        except Exception:
+            logger.exception('Could not record job cost for %s', j['id'])
+        logger.debug('Job %s completed in %.3fs', j['id'], time.time() - started)
         return queue.complete(j['id'], result)
     except Exception as e:
         return queue.fail(j['id'], e)

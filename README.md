@@ -1,8 +1,8 @@
-# PeaCloud v0.20.0 — Developer Preview
+# PeaCloud v0.21.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, a SQL query console, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, a CLI and a Python SDK.
 
-> **Status:** Phase 2 (real inventory & policy). Local/private use only until you disable dev mode and configure JWT authentication. All cloud providers are strictly read-only.
+> **Status:** Phase 3 (cost-aware operations). Local/private use only until you disable dev mode and configure JWT authentication. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export.
 
 ## Quick start (Docker)
 
@@ -32,6 +32,8 @@ If Redis is unavailable, the queue falls back to in-memory mode (single process 
 
 For real cloud inventory, install the optional SDKs (`pip install -r requirements-cloud.txt`) and configure `PEACLOUD_INVENTORY_SOURCES` (see `.env.example`). With no sources, the four-resource demo inventory is used. Credentials come from each SDK's normal ambient chain — never from config files or job payloads.
 
+For real costs, point `PEACLOUD_COST_FILE` at a FOCUS-style JSON array or JSONL export. Without it, PeaCloud generates deterministic demo billing rows from the inventory so the analytics are usable offline. `PEACLOUD_BUDGETS` adds monthly budgets; jobs at or above `PEACLOUD_COST_APPROVAL_THRESHOLD` require explicit `cost_approved` metadata before enqueue.
+
 ## Authentication
 
 PeaCloud has two modes:
@@ -58,6 +60,10 @@ python -m pea --role operator --tenant demo status
 python -m pea --role operator --tenant demo refresh
 python -m pea --role operator --tenant demo findings
 python -m pea --role operator --tenant demo query "SELECT provider, count(*) AS n FROM resources GROUP BY provider"
+python -m pea --role operator --tenant demo cost
+python -m pea --role operator --tenant demo budgets
+python -m pea --role operator --tenant demo rightsizing
+python -m pea --role operator --tenant demo estimate --plan infracost.json
 python -m pea --json metrics
 ```
 
@@ -103,6 +109,14 @@ Broken plugins are reported and skipped; they never crash a worker.
 - **Policy rules:** `untagged`, `publicly_accessible`, `idle`, `stale`, `unowned`, `unknown_state`. `POST /api/inventory/refresh` re-evaluates them; `GET /api/findings` lists tenant-scoped findings. Proposed actions **always require approval** — nothing is executed.
 - **SQL console:** `POST /api/query` accepts a single `SELECT`/`WITH` statement over the tenant's inventory. Writes, comments and multi-statement input are rejected. Helper functions `tag(id, key)` and `extra(id, path)` are available. The GUI has a Query page with example queries.
 
+## Cost-aware operations
+
+- **FOCUS ingestion:** `PEACLOUD_COST_FILE` loads a JSON array or JSONL export into a tenant-scoped store; `GET /api/costs/summary`, `/api/costs/allocation`, `/api/costs/anomalies` expose normalized totals and unit costs.
+- **Budgets & approval:** `PEACLOUD_BUDGETS` defines monthly limits with warning/breach thresholds. `GET /api/budgets` reports status; enqueue returns HTTP 428 unless the estimate is below `PEACLOUD_COST_APPROVAL_THRESHOLD` or metadata includes `cost_approved`.
+- **Plan estimates:** `POST /api/costs/estimate` accepts Infracost-style `projects[].breakdown.resources[]` or a simple `resources[]` plan. `pea estimate --plan file.json` is the CLI equivalent. Nothing is applied.
+- **Rightsizing:** `POST /api/rightsizing/refresh` evaluates idle/oversized/unattached/stale resources and stores tenant-scoped savings recommendations with approval-requiring proposed actions.
+- **Cost ledger:** workers record a deterministic estimate as estimated/actual spend for offline jobs; `GET /api/costs/ledger` and `/api/costs/ledger/totals` expose the history. Real FOCUS ingestion is required for provider-console reconciliation.
+
 ## API overview
 
 | Method | Path | Permission |
@@ -116,6 +130,14 @@ Broken plugins are reported and skipped; they never crash a worker.
 | GET | `/api/policies` | `resources:read` |
 | GET | `/api/query/examples` | `resources:read` |
 | POST | `/api/query` | `resources:read` |
+| GET | `/api/costs/summary` | `resources:read` |
+| GET | `/api/costs/allocation` | `resources:read` |
+| GET | `/api/costs/anomalies` | `resources:read` |
+| GET | `/api/costs/ledger` | `resources:read` |
+| GET | `/api/budgets` | `resources:read` |
+| POST | `/api/costs/estimate` | `resources:read` |
+| GET | `/api/rightsizing` | `resources:read` |
+| POST | `/api/rightsizing/refresh` | `job:create` |
 | GET | `/api/jobs` | `job:read` |
 | GET | `/api/jobs/{id}` | `job:read` |
 | POST | `/api/jobs/{kind}` | `job:create` |

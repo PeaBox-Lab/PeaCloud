@@ -1,4 +1,4 @@
-# Technical Guide — v0.20.0
+# Technical Guide — v0.21.0
 
 ## Components
 
@@ -15,6 +15,10 @@
 | Inventory | Lazy read-only AWS/Azure/GCP/Kubernetes SDKs | `app/providers/`, `app/inventory.py` |
 | Policy | Offline rules and proposed actions | `app/policy/` |
 | Query | Tenant-scoped read-only SQLite | `app/query.py` |
+| Cost | FOCUS ingestion, allocation, anomalies | `app/cost.py` |
+| Budgets | Limits, approvals, job cost ledger | `app/budgets.py` |
+| Estimates | Infracost-style and resource estimates | `app/estimates.py` |
+| Rightsizing | Offline savings recommendations | `app/rightsizing.py` |
 
 ## Configuration
 
@@ -28,6 +32,8 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_PLUGINS_DIR`: directory of external handler modules (default `plugins/`).
 - `PEACLOUD_DRY_RUN`: preview handler output without executing it.
 - `PEACLOUD_INVENTORY_SOURCES`: JSON array of read-only provider specs; empty uses demo inventory. Optional SDKs are in `requirements-cloud.txt`.
+- `PEACLOUD_COST_FILE`: JSON/JSONL FOCUS export; empty uses deterministic demo billing rows.
+- `PEACLOUD_BUDGETS`: JSON array of monthly budgets; `PEACLOUD_COST_APPROVAL_THRESHOLD` sets the USD approval gate (default 10).
 
 ## Queue semantics
 

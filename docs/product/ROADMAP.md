@@ -49,11 +49,14 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** connect real read-only credentials, scan three clouds, produce an actionable waste/risk report; no writes without approval.
 
-## Phase 3 — Cost-aware operations (v0.21.0, weeks 19–28)
+## Phase 3 — Cost-aware operations (v0.21.0, weeks 19–28, in progress)
 
-- FOCUS 1.0 billing ingestion; allocation by tenant/team/tag/resource; unit costs.
-- Budgets, anomaly detection, rightsizing, Infracost-style CI estimates.
-- Job previews show estimated cost; actual cost recorded post-run; approval thresholds.
+- [x] FOCUS-style JSON/JSONL billing ingestion with tenant-scoped allocation by team, tag and resource, plus unit costs.
+- [x] Budgets with warning/breach thresholds, anomaly detection, rightsizing recommendations and Infracost-style plan estimates.
+- [x] Job cost previews, approval thresholds on enqueue and a worker cost ledger for offline jobs.
+- [ ] Provider-console reconciliation with a real FOCUS export.
+- [ ] CI cost-gate integration (GitHub/GitLab pipeline example).
+- [ ] Published savings case study.
 
 **Exit:** costs reconcile with provider consoles; budget alert and CI cost gate; one published savings case study.
 

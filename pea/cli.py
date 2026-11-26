@@ -20,6 +20,9 @@ EPILOG = """examples:
   pea --role operator --tenant demo refresh
   pea --role operator --tenant demo findings
   pea --role operator --tenant demo query "SELECT provider, count(*) AS n FROM resources GROUP BY provider"
+  pea --role operator --tenant demo cost
+  pea --role operator --tenant demo budgets
+  pea --role operator --tenant demo estimate --plan infracost.json
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -102,6 +105,20 @@ def build_parser() -> argparse.ArgumentParser:
     query_cmd.add_argument('--limit', type=int, default=200, help='Maximum rows (1..1000)')
     sub.add_parser('query-examples', help='Show example queries')
 
+    sub.add_parser('cost', help='Show tenant cost summary and unit costs')
+    sub.add_parser('cost-anomalies', help='List cost anomalies')
+    sub.add_parser('cost-allocation', help='Show cost allocation by team, tag and resource')
+    sub.add_parser('cost-ledger', help='List estimated vs actual job costs')
+    sub.add_parser('budgets', help='Show budget statuses')
+    sub.add_parser('budget-config', help='Show configured budgets')
+    sub.add_parser('rightsizing', help='List rightsizing recommendations')
+    sub.add_parser('rightsizing-refresh', help='Re-evaluate rightsizing rules')
+
+    estimate_cmd = sub.add_parser('estimate', help='Estimate cost from resources, plan or job kind')
+    estimate_cmd.add_argument('--plan', help='Path to an Infracost/PeaCloud plan JSON file')
+    estimate_cmd.add_argument('--kind', help='Job kind to estimate')
+    estimate_cmd.add_argument('--metadata', help='JSON metadata used by the job estimator')
+
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
 
@@ -174,6 +191,35 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.query(args.sql, limit=args.limit)
     if command == 'query-examples':
         return client.query_examples()
+    if command == 'cost':
+        return client.cost_summary()
+    if command == 'cost-anomalies':
+        return client.cost_anomalies()
+    if command == 'cost-allocation':
+        return client.cost_allocation()
+    if command == 'cost-ledger':
+        return client.cost_ledger()
+    if command == 'budgets':
+        return client.budgets()
+    if command == 'budget-config':
+        return client.budget_config()
+    if command == 'rightsizing':
+        return client.rightsizing()
+    if command == 'rightsizing-refresh':
+        return client.refresh_rightsizing()
+    if command == 'estimate':
+        payload: Dict[str, Any] = {}
+        if args.plan:
+            with open(args.plan, 'r', encoding='utf-8') as handle:
+                payload['plan'] = json.load(handle)
+        if args.kind:
+            payload['kind'] = args.kind
+        if args.metadata:
+            try:
+                payload['metadata'] = json.loads(args.metadata)
+            except ValueError as exc:
+                raise ValueError(f'--metadata must be valid JSON: {exc}') from exc
+        return client.cost_estimate(**payload)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -249,6 +295,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'sources': ['name', 'type', 'tenant', 'regions'],
         'findings': ['id', 'severity', 'rule', 'resource_name', 'message'],
         'policies': ['name', 'severity', 'enabled', 'description'],
+        'cost-anomalies': ['resource_id', 'date', 'actual', 'expected', 'delta_pct', 'severity'],
+        'cost-ledger': ['job_id', 'kind', 'estimated_usd', 'actual_usd', 'delta_usd'],
+        'budgets': ['name', 'scope', 'spent', 'limit', 'percent', 'status'],
+        'budget-config': ['name', 'tenant', 'amount_usd', 'period', 'enabled'],
+        'rightsizing': ['rule', 'severity', 'resource_name', 'savings_usd', 'message'],
+        'rightsizing-refresh': ['tenant', 'count'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

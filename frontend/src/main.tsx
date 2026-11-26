@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
-  ShieldAlert, Database, TerminalSquare
+  ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles
 } from 'lucide-react';
 import './style.css';
 
@@ -62,6 +62,7 @@ const NAV = [
   ['Dashboard', LayoutDashboard, 'overview'],
   ['Inventory', Server, 'resources:read'],
   ['Findings', ShieldAlert, 'resources:read'],
+  ['Cost', Wallet, 'resources:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
@@ -85,6 +86,12 @@ function App() {
   const [queryExamples, setQueryExamples] = useState<any[]>([]);
   const [queryResult, setQueryResult] = useState<any>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [costSummary, setCostSummary] = useState<any>(null);
+  const [anomalies, setAnomalies] = useState<any[]>([]);
+  const [budgets, setBudgets] = useState<any[]>([]);
+  const [rightsizing, setRightsizing] = useState<any[]>([]);
+  const [estimatePlan, setEstimatePlan] = useState('{"resources":[{"type":"Virtual machine","count":1,"monthly_usd":100}]}');
+  const [estimateResult, setEstimateResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -152,6 +159,41 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadCosts() {
+    try {
+      const [summary, anomalyList, budgetList, recs] = await Promise.all([
+        api('/api/costs/summary'),
+        api('/api/costs/anomalies'),
+        api('/api/budgets'),
+        api('/api/rightsizing')
+      ]);
+      setCostSummary(summary);
+      setAnomalies(anomalyList || []);
+      setBudgets(budgetList || []);
+      setRightsizing(recs || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function refreshRightsizing() {
+    try {
+      const result = await api('/api/rightsizing/refresh', { method: 'POST' });
+      notify(`${result.count} recommendation${result.count === 1 ? '' : 's'} · $${result.summary.total_savings_usd}/mo savings`);
+      await loadCosts();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function runEstimate() {
+    try {
+      const plan = JSON.parse(estimatePlan);
+      setEstimateResult(await api('/api/costs/estimate', {
+        method: 'POST',
+        body: JSON.stringify({ plan })
+      }));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -184,7 +226,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.20.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.21.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -265,6 +307,87 @@ function App() {
                 ))}
               </tbody>
             </table>
+          </section>
+        )}
+
+        {page === 'Cost' && (
+          <section>
+            <div className="title">
+              <h2>Cost &amp; utilization</h2>
+              <span className="actions">
+                <button onClick={loadCosts}><RefreshCw size={15} /> Load</button>
+                {can('job:create') && <button onClick={refreshRightsizing}><Sparkles size={15} /> Re-evaluate savings</button>}
+              </span>
+            </div>
+            {costSummary ? (
+              <div className="cost-cards">
+                <div className="cost-card"><span>Spent ({costSummary.period_days}d)</span><b>${costSummary.total_effective}</b></div>
+                <div className="cost-card"><span>Daily average</span><b>${costSummary.daily_average}</b></div>
+                <div className="cost-card"><span>Monthly run rate</span><b>${costSummary.run_rate_monthly}</b></div>
+                <div className="cost-card"><span>Currency</span><b>{costSummary.currency}</b></div>
+              </div>
+            ) : <p className="empty">No cost data yet. Load to generate a demo FOCUS snapshot.</p>}
+
+            <h3>Budgets</h3>
+            {!budgets.length && <p className="empty">No budgets configured. Set PEACLOUD_BUDGETS to add them.</p>}
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Scope</th><th>Spent</th><th>Limit</th><th>Used</th><th>Status</th></tr></thead>
+              <tbody>
+                {budgets.map((budget) => (
+                  <tr key={budget.name}>
+                    <td>{budget.name}</td>
+                    <td>{Object.keys(budget.scope || {}).length ? JSON.stringify(budget.scope) : 'all'}</td>
+                    <td>${budget.spent}</td><td>${budget.limit}</td><td>{budget.percent}%</td>
+                    <td><i className={`severity ${budget.status}`}>{budget.status}</i></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <h3>Anomalies</h3>
+            {!anomalies.length && <p className="empty">No cost anomalies detected.</p>}
+            <table className="data-table">
+              <thead><tr><th>Resource</th><th>Date</th><th>Actual</th><th>Expected</th><th>Delta</th><th>Severity</th></tr></thead>
+              <tbody>
+                {anomalies.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.resource_id}</td><td>{item.date}</td><td>${item.actual}</td>
+                    <td>${item.expected}</td><td>{item.delta_pct}%</td>
+                    <td><i className={`severity ${item.severity}`}>{item.severity}</i></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <h3>Rightsizing opportunities</h3>
+            {!rightsizing.length && <p className="empty">No savings recommendations for this tenant.</p>}
+            <table className="data-table">
+              <thead><tr><th>Rule</th><th>Resource</th><th>Current</th><th>Projected</th><th>Savings/mo</th><th>Proposed</th></tr></thead>
+              <tbody>
+                {rightsizing.map((item) => (
+                  <tr key={item.id}>
+                    <td><i className={`severity ${item.severity}`}>{item.rule}</i></td>
+                    <td>{item.resource_name}</td><td>${item.current_monthly_usd}</td>
+                    <td>${item.projected_monthly_usd}</td><td>${item.savings_usd}</td>
+                    <td className="details">{item.proposed_action?.action || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <h3>CI / plan estimate</h3>
+            <p className="hint">Paste an Infracost breakdown or a PeaCloud resource list. Estimates never apply a plan.</p>
+            <textarea className="sql-input" value={estimatePlan} onChange={(e) => setEstimatePlan(e.target.value)} rows={5} spellCheck={false} aria-label="Cost plan JSON" />
+            <div className="actions"><button onClick={runEstimate}><TrendingUp size={15} /> Estimate</button></div>
+            {estimateResult && (
+              <div className="query-result">
+                <p className="hint">
+                  Plan: ${estimateResult.plan?.monthly_usd ?? 0}/mo · Resources: ${estimateResult.resources.monthly_usd}/mo ·
+                  Approval: {estimateResult.approval.requires_approval ? 'required' : 'auto'}
+                </p>
+                <pre className="details">{JSON.stringify(estimateResult.plan || estimateResult.resources, null, 2)}</pre>
+              </div>
+            )}
           </section>
         )}
 
@@ -396,7 +519,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.20.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.21.0</b></p>
           </section>
         )}
       </main>

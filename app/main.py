@@ -1,4 +1,5 @@
 import json
+import os
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -7,6 +8,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from app import budgets as cost_budgets
+from app import cost as cost_module
+from app import estimates
+from app import rightsizing
 from app.auth import Principal, require_permission
 from app.handlers import get_handler, list_handlers
 from app.handlers.builtin import register_builtin_handlers
@@ -24,7 +29,13 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.20.0'
+VERSION = '0.21.0'
+
+# Cost data and budget config are loaded once per process/tenant. Tests reset
+# these guards explicitly; production deployments can point at a real FOCUS
+# export via PEACLOUD_COST_FILE.
+_cost_ready: set[str] = set()
+_budgets_ready = False
 
 # The API process needs the same handler catalog as the worker process. These
 # calls are idempotent and safe at import time (TestClient does not always run
@@ -48,6 +59,63 @@ async def rate_limit_middleware_wrapper(request: Request, call_next):
     return await rate_limit_middleware(request, call_next)
 
 
+def _cost_rows(tenant: str) -> list[dict]:
+    return [record.to_dict() for record in cost_module.costs_for(tenant)]
+
+
+def _ensure_cost_data(tenant: str) -> None:
+    """Load configured billing data, falling back to deterministic demo costs."""
+    if tenant in _cost_ready:
+        return
+    path = os.getenv(cost_module.COST_FILE_ENV, '').strip()
+    if path:
+        try:
+            cost_module.load_costs(path)
+        except cost_module.CostError as exc:
+            log_event(
+                user='system',
+                action='cost_ingest_error',
+                resource=path,
+                details={'error': str(exc)},
+                tenant=tenant,
+            )
+    if not cost_module.costs_for(tenant):
+        cost_module.record_costs(cost_module.demo_costs(tenant, resource_dicts(tenant)))
+    _cost_ready.add(tenant)
+
+
+def _ensure_budgets() -> None:
+    """Load optional monthly budgets from PEACLOUD_BUDGETS."""
+    global _budgets_ready
+    if _budgets_ready:
+        return
+    raw = os.getenv('PEACLOUD_BUDGETS', '').strip()
+    if raw:
+        try:
+            specs = json.loads(raw)
+        except (TypeError, ValueError):
+            specs = []
+        if isinstance(specs, list):
+            for spec in specs:
+                if not isinstance(spec, dict):
+                    continue
+                try:
+                    cost_budgets.budget_store.add(spec)
+                except (TypeError, ValueError):
+                    continue
+    _budgets_ready = True
+
+
+def _budget_statuses(tenant: str) -> list[dict]:
+    _ensure_cost_data(tenant)
+    _ensure_budgets()
+    return cost_budgets.evaluate(tenant, _cost_rows(tenant))
+
+
+def _cost_approval(tenant: str, estimated_usd: float) -> dict:
+    return cost_budgets.approval_decision(tenant, estimated_usd, _budget_statuses(tenant))
+
+
 @app.get('/api/health')
 def health():
     return {'status': 'ok', 'version': VERSION}
@@ -66,6 +134,15 @@ def audit(principal: Principal = Depends(require_permission('audit:read'))):
 class QueryRequest(BaseModel):
     sql: str
     limit: int = 200
+
+
+class CostEstimateRequest(BaseModel):
+    resources: Optional[list[dict]] = None
+    plan: Optional[dict] = None
+    kind: Optional[str] = None
+    metadata: Optional[dict] = None
+    estimated_usd: Optional[float] = None
+    actual_usd: Optional[float] = None
 
 
 @app.get('/api/resources')
@@ -124,6 +201,93 @@ def query(body: QueryRequest,
         raise HTTPException(400, str(exc))
 
 
+@app.get('/api/costs/summary')
+def cost_summary(principal: Principal = Depends(require_permission('resources:read'))):
+    _ensure_cost_data(principal.tenant)
+    return cost_module.summarize(principal.tenant)
+
+
+@app.get('/api/costs/anomalies')
+def cost_anomalies(threshold_pct: float = 30.0,
+                   principal: Principal = Depends(require_permission('resources:read'))):
+    _ensure_cost_data(principal.tenant)
+    try:
+        return cost_module.detect_anomalies(principal.tenant, threshold_pct)
+    except cost_module.CostError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get('/api/costs/allocation')
+def cost_allocation(principal: Principal = Depends(require_permission('resources:read'))):
+    _ensure_cost_data(principal.tenant)
+    return cost_module.allocation(principal.tenant)
+
+
+@app.get('/api/costs/ledger')
+def cost_ledger(principal: Principal = Depends(require_permission('resources:read'))):
+    return cost_budgets.cost_ledger.for_tenant(principal.tenant)
+
+
+@app.get('/api/costs/ledger/totals')
+def cost_ledger_totals(principal: Principal = Depends(require_permission('resources:read'))):
+    return cost_budgets.cost_ledger.totals(principal.tenant)
+
+
+@app.get('/api/budgets')
+def budgets(principal: Principal = Depends(require_permission('resources:read'))):
+    return _budget_statuses(principal.tenant)
+
+
+@app.get('/api/budgets/config')
+def budget_config(principal: Principal = Depends(require_permission('resources:read'))):
+    _ensure_budgets()
+    return [budget.to_dict() for budget in cost_budgets.budget_store.for_tenant(principal.tenant)]
+
+
+@app.post('/api/costs/estimate')
+def cost_estimate(body: CostEstimateRequest,
+                  principal: Principal = Depends(require_permission('resources:read'))):
+    tenant_resources = body.resources if body.resources is not None else resource_dicts(principal.tenant)
+    resources_estimate = estimates.estimate_resources(tenant_resources)
+    plan_estimate = estimates.estimate_plan(body.plan) if body.plan is not None else None
+    job_estimate = (
+        estimates.estimate_job(body.kind, body.metadata) if body.kind else None
+    )
+    comparison = (
+        estimates.compare_estimate(body.estimated_usd, body.actual_usd)
+        if body.estimated_usd is not None and body.actual_usd is not None
+        else None
+    )
+    estimate_for_approval = (job_estimate or {}).get('estimated_usd')
+    if estimate_for_approval is None:
+        estimate_for_approval = (plan_estimate or resources_estimate).get('monthly_usd', 0.0)
+    return {
+        'tenant': principal.tenant,
+        'resources': resources_estimate,
+        'plan': plan_estimate,
+        'job': job_estimate,
+        'comparison': comparison,
+        'approval': _cost_approval(principal.tenant, float(estimate_for_approval)),
+    }
+
+
+@app.get('/api/rightsizing')
+def rightsizing_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return rightsizing.recommendation_store.for_tenant(principal.tenant)
+
+
+@app.post('/api/rightsizing/refresh')
+def rightsizing_refresh(principal: Principal = Depends(require_permission('job:create'))):
+    recommendations = rightsizing.evaluate(resource_dicts(principal.tenant), principal.tenant)
+    summary = rightsizing.summarize(recommendations)
+    return {
+        'tenant': principal.tenant,
+        'count': summary['count'],
+        'summary': summary,
+        'recommendations': [item.to_dict() for item in recommendations],
+    }
+
+
 @app.get('/api/handlers')
 def handlers(principal: Principal = Depends(require_permission('job:read'))):
     return list_handlers()
@@ -163,6 +327,10 @@ def enqueue(kind: str, request: Request,
     if get_handler(kind) is None:
         raise HTTPException(400, 'Unsupported job type')
     parsed_metadata = _parse_metadata(metadata)
+    preview = estimates.estimate_job(kind, parsed_metadata)
+    approval = _cost_approval(principal.tenant, float(preview['estimated_usd']))
+    if approval['requires_approval'] and not bool(parsed_metadata.get('cost_approved')):
+        raise HTTPException(428, {**approval, 'cost_preview': preview})
     payload = {'tenant': principal.tenant, **parsed_metadata}
     j = queue.enqueue(kind, payload, max_attempts, idempotency_key, priority, parsed_metadata)
     log_event(
@@ -173,7 +341,10 @@ def enqueue(kind: str, request: Request,
         tenant=principal.tenant,
         request=request,
     )
-    return j
+    response = dict(j)
+    response['cost_preview'] = preview
+    response['cost_approval'] = approval
+    return response
 
 
 @app.get('/api/jobs/{jid}')

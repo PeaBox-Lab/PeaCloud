@@ -1,6 +1,15 @@
 # Changelog
 
-## v0.20.0 — Phase 2: Inventory & policy (in progress)
+## v0.21.0 — Phase 3: Cost awareness (in progress)
+
+- Added FOCUS-style billing ingestion (`PEACLOUD_COST_FILE`), tenant-scoped cost summaries, allocation, unit costs and anomaly detection.
+- Added monthly budgets, approval thresholds, an offline job cost ledger and Infracost-style plan estimates.
+- Added rightsizing recommendations with savings summaries and approval-requiring proposed actions.
+- Enqueue now returns a cost preview and blocks expensive jobs unless `cost_approved` is supplied.
+- Added `pea cost`, `budgets`, `rightsizing`, `estimate` and `cost-ledger` commands and a GUI Cost page.
+- 358 backend tests pass; frontend typecheck and production build pass.
+
+## v0.20.0 — Phase 2: Inventory & policy
 
 - Added optional read-only cloud providers (`requirements-cloud.txt`): AWS, Azure, GCP and Kubernetes, with lazy SDK imports and injectable factories.
 - Replaced hardcoded inventory with normalized, tenant-scoped inventory aggregation (`app/inventory.py`) with caching, de-duplication and per-source error isolation.

@@ -42,6 +42,14 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | GET | `/api/policies` | `resources:read` | Registered policy rules |
 | GET | `/api/query/examples` | `resources:read` | Example SQL queries |
 | POST | `/api/query` | `resources:read` | Read-only SQL over the tenant inventory |
+| GET | `/api/costs/summary` | `resources:read` | Tenant cost totals, breakdown and unit costs |
+| GET | `/api/costs/allocation` | `resources:read` | Cost by tenant, team, owner and resource |
+| GET | `/api/costs/anomalies` | `resources:read` | Resource-day cost anomalies |
+| GET | `/api/costs/ledger` | `resources:read` | Estimated vs actual job costs |
+| GET | `/api/budgets` | `resources:read` | Budget status for the tenant |
+| POST | `/api/costs/estimate` | `resources:read` | Infracost/resource/job estimates and approval decision |
+| GET | `/api/rightsizing` | `resources:read` | Latest tenant savings recommendations |
+| POST | `/api/rightsizing/refresh` | `job:create` | Re-evaluate rightsizing rules |
 | GET | `/api/jobs` | `job:read` | Tenant-filtered jobs |
 | GET | `/api/jobs/{jid}` | `job:read` | Single job (403 on tenant mismatch) |
 | POST | `/api/jobs/{kind}` | `job:create` | Enqueue a job |
@@ -83,6 +91,21 @@ curl -X POST -H 'X-Role: operator' -H 'X-Tenant: demo' \
   http://localhost:8000/api/query
 ```
 
+### Cost API
+
+`GET /api/costs/summary` reads the configured FOCUS file (`PEACLOUD_COST_FILE`) or generates deterministic demo rows from the inventory. `POST /api/costs/estimate` accepts a JSON body such as:
+
+```json
+{
+  "plan": {"projects": [{"name": "prod", "breakdown": {"resources": []}}]},
+  "resources": [{"id": "vm-1", "type": "Virtual machine"}],
+  "kind": "diagnostic",
+  "metadata": {}
+}
+```
+
+Only estimates are returned; nothing is applied. Enqueue responses include `cost_preview` and `cost_approval`. If approval is required, JSON metadata must include `"cost_approved": true` or the API returns HTTP 428.
+
 ## CLI equivalent
 
 Everything above is available through the `pea` CLI (Phase 1):
@@ -95,6 +118,10 @@ python -m pea --role operator --tenant demo handlers
 python -m pea --role operator --tenant demo refresh
 python -m pea --role operator --tenant demo findings
 python -m pea --role operator --tenant demo query "SELECT provider, count(*) FROM resources GROUP BY provider"
+python -m pea --role operator --tenant demo cost
+python -m pea --role operator --tenant demo budgets
+python -m pea --role operator --tenant demo rightsizing
+python -m pea --role operator --tenant demo estimate --plan infracost.json
 python -m pea --json metrics
 ```
 

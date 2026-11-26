@@ -129,6 +129,36 @@ class PeaCloudClient:
     def query_examples(self) -> List[Dict[str, Any]]:
         return self._request('GET', 'query/examples')
 
+    def cost_summary(self) -> Dict[str, Any]:
+        return self._request('GET', 'costs/summary')
+
+    def cost_anomalies(self, threshold_pct: float = 30.0) -> List[Dict[str, Any]]:
+        return self._request('GET', 'costs/anomalies', params={'threshold_pct': threshold_pct})
+
+    def cost_allocation(self) -> Dict[str, Any]:
+        return self._request('GET', 'costs/allocation')
+
+    def cost_ledger(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'costs/ledger')
+
+    def cost_ledger_totals(self) -> Dict[str, Any]:
+        return self._request('GET', 'costs/ledger/totals')
+
+    def budgets(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'budgets')
+
+    def budget_config(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'budgets/config')
+
+    def cost_estimate(self, **payload: Any) -> Dict[str, Any]:
+        return self._request('POST', 'costs/estimate', json_body=payload)
+
+    def rightsizing(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'rightsizing')
+
+    def refresh_rightsizing(self) -> Dict[str, Any]:
+        return self._request('POST', 'rightsizing/refresh')
+
     def jobs(self) -> List[Dict[str, Any]]:
         return self._request('GET', 'jobs')
 
