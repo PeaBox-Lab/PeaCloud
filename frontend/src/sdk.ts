@@ -1,0 +1,153 @@
+/** Typed browser SDK for the PeaCloud HTTP API (Phase 10). */
+
+export interface Schedule {
+  id: string;
+  tenant: string;
+  kind: 'drift_check' | 'inventory_refresh' | 'cost_scan';
+  interval_seconds: number;
+  enabled: boolean;
+  severity_threshold: string;
+  sinks: string[];
+  description: string;
+  created_at: number;
+  last_run_at: number | null;
+  next_run_at: number;
+  failures: number;
+  [key: string]: unknown;
+}
+
+export interface ScheduleRun {
+  id: string;
+  schedule_id: string;
+  tenant: string;
+  started_at: number;
+  finished_at: number;
+  status: 'success' | 'failed' | 'skipped';
+  duration_ms: number;
+  summary: Record<string, unknown>;
+  error: string;
+  alerts_sent: number;
+  [key: string]: unknown;
+}
+
+export interface AlertRecord {
+  id: string;
+  tenant: string;
+  severity: string;
+  title: string;
+  [key: string]: unknown;
+}
+
+export interface CreateScheduleInput {
+  kind: Schedule['kind'];
+  interval_seconds: number;
+  sinks?: string[];
+  severity_threshold?: string;
+  description?: string;
+}
+
+export interface ClientOptions {
+  baseUrl?: string;
+  headers?: () => Record<string, string>;
+  fetchImpl?: typeof fetch;
+}
+
+export class PeaCloudClient {
+  private readonly baseUrl: string;
+  private readonly headers: () => Record<string, string>;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: ClientOptions = {}) {
+    this.baseUrl = (options.baseUrl || '').replace(/\/$/, '');
+    this.headers = options.headers || (() => ({ 'Content-Type': 'application/json' }));
+    this.fetchImpl = options.fetchImpl || fetch;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: { ...this.headers(), ...(init.headers || {}) },
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      let detail = text;
+      try {
+        const parsed = JSON.parse(text);
+        detail = typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail || parsed);
+      } catch { /* plain text error */ }
+      throw new Error(detail || `Request failed (${response.status})`);
+    }
+    return (text ? JSON.parse(text) : null) as T;
+  }
+
+  health(): Promise<Record<string, unknown>> {
+    return this.request('/api/health');
+  }
+
+  resources(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/resources');
+  }
+
+  findings(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/findings');
+  }
+
+  schedules(): Promise<Schedule[]> {
+    return this.request('/api/schedules');
+  }
+
+  createSchedule(input: CreateScheduleInput): Promise<Schedule> {
+    return this.request('/api/schedules', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  schedule(id: string): Promise<Schedule> {
+    return this.request(`/api/schedules/${encodeURIComponent(id)}`);
+  }
+
+  deleteSchedule(id: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  setScheduleEnabled(id: string, enabled: boolean): Promise<Schedule> {
+    return this.request(`/api/schedules/${encodeURIComponent(id)}/enable`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  scheduleRuns(id: string): Promise<ScheduleRun[]> {
+    return this.request(`/api/schedules/${encodeURIComponent(id)}/runs`);
+  }
+
+  schedulerStatus(): Promise<Record<string, unknown>> {
+    return this.request('/api/scheduler/status');
+  }
+
+  schedulerTick(): Promise<ScheduleRun[]> {
+    return this.request('/api/scheduler/tick', { method: 'POST', body: '{}' });
+  }
+
+  schedulerStart(pollSeconds = 5): Promise<Record<string, unknown>> {
+    return this.request('/api/scheduler/start', {
+      method: 'POST',
+      body: JSON.stringify({ poll_seconds: pollSeconds }),
+    });
+  }
+
+  schedulerStop(): Promise<Record<string, unknown>> {
+    return this.request('/api/scheduler/stop', { method: 'POST', body: '{}' });
+  }
+
+  alerts(): Promise<AlertRecord[]> {
+    return this.request('/api/alerts');
+  }
+
+  evidencePack(): Promise<Record<string, unknown>> {
+    return this.request('/api/evidence/pack');
+  }
+}
+
+export default PeaCloudClient;

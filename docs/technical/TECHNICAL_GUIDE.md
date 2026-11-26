@@ -1,4 +1,4 @@
-# Technical Guide — v0.27.0
+# Technical Guide — v0.28.0
 
 ## Components
 
@@ -36,6 +36,8 @@
 | Policy bundles | Validated declarative JSON specs, checksums, offline evaluation/export | `app/policy_bundles.py` |
 | Bundle attestation | Stateless HMAC tokens bound to canonical bundle content hashes | `app/attestation.py` |
 | Evidence packs | Deterministic point-in-time offline governance packs and verification | `app/evidence.py` |
+| Scheduler | Tenant-scoped opt-in schedules, recorded runs, single-flight and backoff | `app/scheduler.py` |
+| Alerts | Severity thresholds, SHA-256 dedupe, log/file/webhook sinks | `app/alerts.py` |
 
 ## Configuration
 
@@ -59,6 +61,11 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_AUDIT_CHAIN_FILE`: optional path for atomically written hash-chain persistence; unset means the chain is in-memory only.
 - `PEACLOUD_SNAPSHOT_FILE`: optional path for durable JSON snapshot persistence; unset means snapshots are in-memory only.
 - `PEACLOUD_DRIFT_RULES`: optional JSON list of custom drift rule specs; unset means built-in rules only.
+- `PEACLOUD_SCHEDULER_ENABLED`: default `false`. Gates the opt-in daemon loop; no thread starts at import and `start()` only runs a loop when this is truthy.
+- `PEACLOUD_SCHEDULE_FILE`: optional path for durable JSON schedule and run persistence; unset means schedules and runs are in-memory only.
+- `PEACLOUD_ALERT_FILE`: optional path for JSONL alert output; unset means alerts are in-memory only (recent buffer capped at 500).
+- `PEACLOUD_ALERT_WEBHOOKS`: optional JSON list of allowlisted webhook URLs; webhook delivery refuses when no URL is configured. Signatures reuse `PEACLOUD_APPROVAL_SECRET`.
+- `PEACLOUD_ALERT_SUPPRESSION_SECONDS`: default 300; SHA-256 alert dedupe suppression window.
 
 ## Queue semantics
 
@@ -82,13 +89,13 @@ The audit chain in `app/audit_chain.py` is a tenant-scoped SHA-256 hash chain ov
 
 ## Drift and ownership execution model
 
-`app/snapshots.py` captures a point-in-time, tenant-scoped local copy of the current read-only inventory: resources are normalized and sorted by id before storage. Snapshots are immutable, optionally persisted as JSON via `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset), and require no provider calls beyond the existing inventory read. `diff_snapshots`/`diff_latest` compare two snapshots deterministically and emit added/removed/changed resources with field-level changes, severity (`high` state; `medium` region/type/provider/tags; otherwise `low`) and counts. Creation and comparison are explicit; there is no polling or continuous automatic drift monitoring.
+`app/snapshots.py` captures a point-in-time, tenant-scoped local copy of the current read-only inventory: resources are normalized and sorted by id before storage. Snapshots are immutable, optionally persisted as JSON via `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset), and require no provider calls beyond the existing inventory read. `diff_snapshots`/`diff_latest` compare two snapshots deterministically and emit added/removed/changed resources with field-level changes, severity (`high` state; `medium` region/type/provider/tags; otherwise `low`) and counts. Creation and comparison are explicit; there is no provider polling. Drift checks remain manual by default and any scheduling is opt-in only (see below).
 
 `app/ownership.py` derives ownership from case-insensitive `owner`, `team`, `cost_center` and `environment` tags (`unassigned` when absent), groups resource counts/providers/environments and can correlate the caller's existing tenant costs. Saved views accept only allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`) and execute as read-only inventory filters. Nothing writes to a provider: no tags, resources or cloud state are modified.
 
 ## Drift check and policy bundle execution model
 
-Execution is explicit and deterministic: checks are invoked by the caller, evaluation is read-only, findings are not stored and proposed actions are never executed. There is no background scheduler and no provider writes.
+Execution is explicit and deterministic: checks are invoked by the caller, evaluation is read-only, findings are not stored and proposed actions are never executed. Checks remain manual by default; Phase 10 scheduling is opt-in via a manual tick or an explicitly enabled daemon loop. There are no provider writes.
 
 `app/drift_rules.py` holds a tenant-scoped registry: built-ins `unexpected-resource-added`, `resource-removed`, `state-changed` (high), `owner-removed` and `region-changed` (medium), plus custom rules from `PEACLOUD_DRIFT_RULES` or explicit registration. Conditions use `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed` with optional `provider`/`from`/`to` filters. `run_drift_check(tenant)` diffs the latest two local snapshots and returns findings plus severity counts; it never writes findings to a store, queues jobs or touches providers.
 
@@ -100,7 +107,15 @@ Execution is explicit and deterministic: checks are invoked by the caller, evalu
 
 `app/evidence.py` assembles `peacloud-evidence-pack-v1` packs on demand from already-shipped local state: `audit_chain`, `policy_bundles`, `drift_rules`, `snapshots`, `drift_check` and `ownership`. Assembly is point-in-time and tenant-scoped; `generated_at` is recorded but excluded from the SHA-256 `content_hash`, so identical state hashes identically. The pack carries `attestation.tier='attested'` with an HMAC over format + tenant + content hash when the approval secret is configured, otherwise `unattested` with no signature. `verify_evidence_pack` recomputes the hash and signature and returns checks/reason without raising; verification is read-only and uses no live state.
 
-There is no background scheduler, continuous monitoring, provider write, network call or external policy engine here. Packs contain no secrets or environment values and cannot detect drift after assembly. This is not production readiness or SOC2.
+This surface starts no background loop and collects no continuous evidence; opt-in scheduling does not assemble packs. There is no provider write, network call or external policy engine here. Packs contain no secrets or environment values and cannot detect drift after assembly. This is not production readiness or SOC2.
+
+## Scheduling and alerts execution model
+
+`app/scheduler.py` holds tenant-scoped schedules for `drift_check`, `inventory_refresh` and `cost_scan`, each with an interval, severity threshold and sinks. `process_due()` handles a manual tick; `start()`/`stop()` control the in-process daemon loop. No thread starts at import and the loop runs only when `PEACLOUD_SCHEDULER_ENABLED` is truthy **and** `start()` is invoked. Schedules are enabled explicitly, single-flight is per tenant/schedule within a process, failures apply backoff, and runs are recorded with status, duration, summary and error. Replay reads recorded runs only and does not re-execute checks. `PEACLOUD_SCHEDULE_FILE` optionally persists schedules and runs as JSON.
+
+Runners reuse the existing read-only check functions — no provider writes, no external policy engine and no autonomous remediation. This is opt-in automation of manual checks, not continuous compliance monitoring or automatic drift detection in the default product; multi-worker HA-safe scheduling is not implemented.
+
+`app/alerts.py` filters findings by a per-schedule severity threshold and deduplicates by SHA-256 within `PEACLOUD_ALERT_SUPPRESSION_SECONDS` (default 300). The `log` sink emits structured records, the `file` sink appends JSONL to `PEACLOUD_ALERT_FILE`, and the `webhook` sink posts HMAC-SHA256-signed payloads to URLs allowlisted in `PEACLOUD_ALERT_WEBHOOKS` using `PEACLOUD_APPROVAL_SECRET`; no URL means delivery refuses. Secret fields are stripped from payloads and the in-memory recent-alert buffer is capped at 500. Webhook HMAC is deployment-local, not a public-key signature or signed release, and the app makes no other network calls.
 
 ## Local verification
 

@@ -1,4 +1,4 @@
-# Security Model — v0.27.0
+# Security Model — v0.28.0
 
 ## Trust boundaries
 
@@ -18,10 +18,12 @@
 - **Client → marketplace/SBOM:** plugin manifests are validated and checksum-verified in constant time; install plans are offline proposals and never import entrypoints. The SBOM is generated deterministically from dependency manifests and contains no secrets.
 - **API → snapshot store:** snapshots are immutable, tenant-scoped copies of normalized resource data, optionally persisted as JSON via `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset). Diffs compare snapshots only; they never read or write a provider.
 - **Client → saved views:** views are tenant-scoped records with allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`). Reading and running views require `resources:read`; saving and deleting require `job:create`.
-- **Client → drift rules:** rules are tenant-scoped and read-only; an explicit `POST /api/drift/check` compares local snapshots and never stores findings, queues jobs or contacts providers. Custom specs come from `PEACLOUD_DRIFT_RULES` or explicit registration; there is no background monitoring.
+- **Client → drift rules:** rules are tenant-scoped and read-only; an explicit `POST /api/drift/check` compares local snapshots and never stores findings, queues jobs or contacts providers. Custom specs come from `PEACLOUD_DRIFT_RULES` or explicit registration; checks remain manual by default and any background execution is opt-in only (Phase 10).
 - **Client → policy bundles:** specs are validated against allowlisted fields and operators, carry a SHA-256 checksum and community trust metadata, and are tenant-scoped. Evaluation reads tenant inventory only and returns read-only findings. Exports are deterministic; no OPA/Cedar execution, global rule registration or finding-store write.
 - **Client → bundle attestation:** `POST /api/policy-bundles/{name}/attest` (`job:create`) issues a deployment-local HMAC token over the bundle's canonical content hash, issuer, issue/expiry and tier `attested`; `apply-attestation` (`job:create`, `{"token": "..."}`) records a verified token and upgrades bundle trust, rejecting invalid tokens; `verify-attestation` (`resources:read`) checks the token without raising on malformed input. Enforcement is off unless `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy.
 - **Local state → evidence packs:** `GET /api/evidence/pack` (`resources:read`) assembles a tenant-scoped, point-in-time pack from existing local governance state; `POST /api/evidence/verify` checks format, hash and signature without fetching live state or writing anything. Packs contain no secrets or environment values.
+- **Client → schedules:** schedules and runs are tenant-scoped; create/delete/enable/tick/start/stop require `job:create` and read paths require `job:read`. Nothing starts at import: the daemon loop runs only when `PEACLOUD_SCHEDULER_ENABLED` is truthy and `start()` is invoked. Runners reuse read-only checks and never write to a provider; replay reads recorded runs only.
+- **Scheduler → alert sinks:** findings pass a severity threshold and SHA-256 dedupe with a suppression window. Secret fields are stripped from payloads and the recent-alert buffer is capped at 500. The file sink writes JSONL to `PEACLOUD_ALERT_FILE`; the webhook sink posts HMAC-SHA256 signatures built with `PEACLOUD_APPROVAL_SECRET` only to URLs allowlisted in `PEACLOUD_ALERT_WEBHOOKS`, and refuses delivery when no URL is configured. Webhook HMAC is deployment-local and is not a public-key signature or signed release.
 
 ## Authorization
 
@@ -82,7 +84,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Bundle validation computes a SHA-256 checksum over the spec; verify it before registration and compare it after export. Community trust metadata is advisory — not a signature or certification.
 - Bundles and exports contain no secrets, credentials or environment values; export emits only `format: peacloud-policy-bundle-v1` data.
 - Drift checks and bundle evaluations are explicit, deterministic and read-only: findings are returned to the caller, never written to a store or queue, and proposed actions are never executed. No provider is called and no cloud state is changed.
-- There is no automatic or background drift monitoring, no built-in scheduler and no OPA/Cedar-compatible execution.
+- Drift checks remain manual by default; Phase 10 scheduling is opt-in only (explicit tick or enabled loop), not continuous automatic drift monitoring, and there is no OPA/Cedar-compatible execution.
 - This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no real LLM/RAG, no hosted BYOC tier and no provider write path.
 
 ## Bundle attestation and evidence pack security (Phase 9 core preview)
@@ -93,13 +95,25 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Packs and exports contain no secrets, credentials or environment values; the shared secret and HMAC input are never embedded as retrievable secret data. Reads and verification require `resources:read`, are scoped to the caller's tenant and make no provider writes, network calls or external policy-engine calls.
 - This is not SOC2 or any certification, not a production-readiness claim and not a compliance assurance. There is still no real LLM/RAG, no hosted BYOC tier, no high-availability topology and no real provider write path.
 
+## Scheduling and alert security (Phase 10 core preview)
+
+- **Opt-in gating:** no thread starts at import. `process_due()` runs due schedules only when called explicitly, and the daemon loop starts only when `PEACLOUD_SCHEDULER_ENABLED` is truthy **and** `start()` is invoked (`POST /api/scheduler/start` or `pea scheduler-start`); `stop()` ends the loop. Checks remain manual by default and this is not continuous compliance monitoring or automatic drift detection in the default product.
+- **Tenant isolation:** schedules, runs and alerts are tenant-scoped across list/get/create/delete/enable/tick/runs/alerts paths; mutations require `job:create` and reads require `job:read`.
+- **Read-only execution:** runners reuse existing read-only functions; there are no provider writes, approval bypasses or autonomous remediation. Single-flight is per tenant/schedule within a process with failure backoff; recorded-run replay performs no re-execution. Multi-worker HA-safe scheduling is not implemented, so multiple workers with the loop enabled may each fire the same due schedule.
+- **Alert content:** severity thresholds and SHA-256 dedupe (suppression window `PEACLOUD_ALERT_SUPPRESSION_SECONDS`, default 300) limit volume. Secret fields are stripped from payloads and the in-memory recent-alert buffer is capped at 500; file and webhook exports should use restrictive permissions.
+- **Webhook limits:** URLs must appear in `PEACLOUD_ALERT_WEBHOOKS` and delivery refuses when the list is empty. Signatures use the deployment-local shared `PEACLOUD_APPROVAL_SECRET` (HMAC-SHA256): anyone with the secret can produce a valid signature, rotation invalidates receivers until they are updated, and this is not a public-key signature, signed software release or third-party attestation. Terminate TLS and restrict egress at the network edge.
+- **Persistence:** `PEACLOUD_SCHEDULE_FILE` stores schedules and recorded runs as JSON; `PEACLOUD_ALERT_FILE` appends JSONL. Both should use restrictive permissions and a tested backup/restore path.
+- This is not SOC2 or any certification, not a production-readiness claim and not compliance assurance. There is still no real LLM/RAG, no hosted BYOC tier, no high-availability topology and no real provider write path.
+
 ## Current limitations
 
 - The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
 - No destructive cloud handlers are enabled. Any future provider write adapter must provide provider operation IDs, idempotency, rollback and compensation.
 - Rate limiting is per-tenant and process-local; multi-replica enforcement requires shared Redis counters (Phase 0 follow-up).
 - Agent proposals are plans only; the guarded apply path performs dry-run/local-log operations only and has no real provider adapter. Deployment modes beyond `local` are templates with documented gaps.
-- Secrets must never appear in job payloads, metadata, errors or audit details.
+- Secrets must never appear in job payloads, metadata, errors or audit details, including alert payloads.
+- The Phase 10 scheduler is in-process and opt-in; single-flight is per process and multi-worker HA-safe scheduling is not implemented.
+- Alert webhooks use a deployment-local shared-secret HMAC with allowlisted URLs only; there is no public-key signing, signed release or webhook UI for secret rotation.
 
 ## Production checklist
 
@@ -112,6 +126,10 @@ Permissions are enforced server-side through `require_permission(...)`:
 7. `PEACLOUD_APPROVAL_SECRET` set to the same stable value for every API worker that may verify MCP and apply approval tokens.
 8. Keep `PEACLOUD_ALLOW_APPLY=false` until a real provider adapter exists; use `dry-run` for previews and prefer `provider-stub` where no mutation is intended.
 9. Set `PEACLOUD_SNAPSHOT_FILE` to a backed-up path with restrictive permissions if snapshot durability is needed; snapshots are in-memory when unset and contain normalized resource data only.
-10. Review any `PEACLOUD_DRIFT_RULES` specs and policy bundles before use, including checksum verification; drift checks are explicit and read-only and there is no built-in scheduler.
+10. Review any `PEACLOUD_DRIFT_RULES` specs and policy bundles before use, including checksum verification; drift checks are explicit and read-only by default and Phase 10 scheduling is opt-in only.
 11. Keep `PEACLOUD_APPROVAL_SECRET` stable across every process that issues or verifies attestations; restrict access and plan for reissuance because rotation invalidates old bundle tokens and attested evidence packs.
 12. Optionally set `PEACLOUD_REQUIRE_ATTESTED_BUNDLES=true` only if you issue attestations locally; verify exported packs in CI with `POST /api/evidence/verify` or `pea evidence-verify`. HMAC attestation is deployment-local and is not a signed release or certification.
+13. Leave `PEACLOUD_SCHEDULER_ENABLED=false` unless you deliberately want the opt-in loop; starting it still requires an explicit `start()` call. Manual ticks (`POST /api/scheduler/tick`) do not start the loop.
+14. Put `PEACLOUD_SCHEDULE_FILE` and `PEACLOUD_ALERT_FILE` on restricted, backed-up storage if run history and alerts must survive restarts; both are in-memory when unset.
+15. Allowlist every webhook destination in `PEACLOUD_ALERT_WEBHOOKS`, restrict egress/TLS at the proxy and plan receiver updates when rotating `PEACLOUD_APPROVAL_SECRET`; no URL means webhook delivery refuses.
+16. Run the daemon loop on a single worker only until multi-worker HA-safe scheduling exists; scheduled checks are read-only and are not continuous compliance monitoring.

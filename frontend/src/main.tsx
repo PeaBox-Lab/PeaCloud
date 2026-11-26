@@ -4,8 +4,9 @@ import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
   ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles,
-  Boxes, Download, Bot, Layers, Users, GitCompareArrows, BookOpen, FileCheck
+  Boxes, Download, Bot, Layers, Users, GitCompareArrows, BookOpen, FileCheck, Timer
 } from 'lucide-react';
+import { PeaCloudClient } from './sdk';
 import './style.css';
 
 type Role = 'viewer' | 'operator' | 'auditor' | 'admin';
@@ -41,6 +42,8 @@ async function request(path: string, options: RequestInit = {}): Promise<Respons
   return fetch(path, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
 }
 
+const sdk = new PeaCloudClient({ headers: authHeaders });
+
 async function api<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await request(path, options);
   const text = await response.text();
@@ -73,6 +76,7 @@ const NAV = [
   ['Drift', Layers, 'resources:read'],
   ['Policy', BookOpen, 'resources:read'],
   ['Evidence', FileCheck, 'resources:read'],
+  ['Schedule', Timer, 'job:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
@@ -162,6 +166,14 @@ function App() {
   const [attestationResult, setAttestationResult] = useState<any>(null);
   const [evidencePack, setEvidencePack] = useState<any>(null);
   const [evidenceResult, setEvidenceResult] = useState<any>(null);
+  const [scheduleList, setScheduleList] = useState<any[]>([]);
+  const [scheduleKind, setScheduleKind] = useState('drift_check');
+  const [scheduleInterval, setScheduleInterval] = useState('3600');
+  const [scheduleSinks, setScheduleSinks] = useState('log');
+  const [scheduleThreshold, setScheduleThreshold] = useState('medium');
+  const [scheduleRuns, setScheduleRuns] = useState<any[]>([]);
+  const [schedulerStatus, setSchedulerStatus] = useState<any>(null);
+  const [alertList, setAlertList] = useState<any[]>([]);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -674,6 +686,53 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadScheduling() {
+    try {
+      const [schedules, status, alerts] = await Promise.all([
+        sdk.schedules(), sdk.schedulerStatus(), sdk.alerts()
+      ]);
+      setScheduleList(schedules || []);
+      setSchedulerStatus(status);
+      setAlertList(alerts || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function createSchedule() {
+    try {
+      await sdk.createSchedule({
+        kind: scheduleKind as any,
+        interval_seconds: Number(scheduleInterval),
+        sinks: scheduleSinks.split(',').map((s) => s.trim()).filter(Boolean),
+        severity_threshold: scheduleThreshold
+      });
+      notify('Schedule created (automation still requires start)');
+      await loadScheduling();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function toggleSchedule(id: string, enabled: boolean) {
+    try {
+      await sdk.setScheduleEnabled(id, enabled);
+      await loadScheduling();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function showScheduleRuns(id: string) {
+    try { setScheduleRuns(await sdk.scheduleRuns(id)); }
+    catch (e: any) { notify(e.message, true); }
+  }
+
+  async function schedulerAction(action: 'tick' | 'start' | 'stop') {
+    try {
+      if (action === 'tick') await sdk.schedulerTick();
+      else if (action === 'start') await sdk.schedulerStart();
+      else await sdk.schedulerStop();
+      notify(`scheduler ${action} complete`);
+      await loadScheduling();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -706,7 +765,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.27.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.28.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1304,6 +1363,73 @@ function App() {
           </section>
         )}
 
+        {page === 'Schedule' && (
+          <section>
+            <div className="title">
+              <h2>Scheduling and alerts</h2>
+              <button onClick={loadScheduling}><RefreshCw size={15} /> Load</button>
+            </div>
+            <p className="hint">Automation is opt-in: creating a schedule does not start it. The background loop requires <code>PEACLOUD_SCHEDULER_ENABLED</code> and an explicit start. All scheduled tasks are read-only; this is not compliance monitoring.</p>
+
+            <h3>Create a schedule</h3>
+            <div className="enqueue-row">
+              <select value={scheduleKind} onChange={(e) => setScheduleKind(e.target.value)} aria-label="Schedule kind">
+                <option value="drift_check">drift_check</option>
+                <option value="inventory_refresh">inventory_refresh</option>
+                <option value="cost_scan">cost_scan</option>
+              </select>
+              <input value={scheduleInterval} onChange={(e) => setScheduleInterval(e.target.value)} aria-label="Interval seconds" placeholder="Interval seconds" />
+              <input value={scheduleSinks} onChange={(e) => setScheduleSinks(e.target.value)} aria-label="Alert sinks" placeholder="log,file,webhook" />
+              <input value={scheduleThreshold} onChange={(e) => setScheduleThreshold(e.target.value)} aria-label="Severity threshold" placeholder="medium" />
+              {can('job:create') && <button onClick={createSchedule}><Timer size={15} /> Create</button>}
+            </div>
+
+            <div className="actions">
+              {can('job:create') && <>
+                <button onClick={() => schedulerAction('tick')}>Tick once</button>
+                <button onClick={() => schedulerAction('start')}>Start loop</button>
+                <button onClick={() => schedulerAction('stop')}>Stop loop</button>
+              </>}
+            </div>
+            {schedulerStatus && <pre className="details">{JSON.stringify(schedulerStatus, null, 2)}</pre>}
+
+            <table className="data-table">
+              <thead><tr><th>ID</th><th>Kind</th><th>Interval</th><th>Enabled</th><th>Next run</th><th></th></tr></thead>
+              <tbody>
+                {scheduleList.map((schedule) => (
+                  <tr key={schedule.id}>
+                    <td className="details">{schedule.id}</td>
+                    <td>{schedule.kind}</td>
+                    <td>{schedule.interval_seconds}s</td>
+                    <td>{schedule.enabled ? 'yes' : 'no'}</td>
+                    <td>{schedule.next_run_at ? new Date(schedule.next_run_at * 1000).toLocaleString() : '—'}</td>
+                    <td className="actions">
+                      <button onClick={() => showScheduleRuns(schedule.id)}>Runs</button>
+                      {can('job:create') && <button onClick={() => toggleSchedule(schedule.id, !schedule.enabled)}>{schedule.enabled ? 'Disable' : 'Enable'}</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {scheduleRuns.length > 0 && <pre className="details">{JSON.stringify(scheduleRuns, null, 2)}</pre>}
+
+            <h3>Recent alerts</h3>
+            <table className="data-table">
+              <thead><tr><th>Severity</th><th>Title</th><th>Tenant</th><th>Time</th></tr></thead>
+              <tbody>
+                {alertList.map((alert) => (
+                  <tr key={alert.id || `${alert.title}-${alert.timestamp || ''}`}>
+                    <td>{alert.severity}</td>
+                    <td>{alert.title}</td>
+                    <td>{alert.tenant}</td>
+                    <td className="details">{alert.timestamp ? new Date(Number(alert.timestamp) * 1000).toLocaleString() : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
         {page === 'Apply' && (
           <section>
             <div className="title">
@@ -1496,7 +1622,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.27.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.28.0</b></p>
           </section>
         )}
       </main>

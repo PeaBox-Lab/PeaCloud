@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from app import alerts as alert_module
 from app import apply as apply_module
 from app import ask as ask_module
 from app import attestation
@@ -29,6 +30,7 @@ from app import ownership
 from app import policy_bundles
 from app import rightsizing
 from app import runbooks
+from app import scheduler
 from app import snapshots
 from app import sbom
 from app import workflows
@@ -49,7 +51,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.27.0'
+VERSION = '0.28.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -350,6 +352,22 @@ class ViewSaveRequest(BaseModel):
 
 class AttestationVerifyRequest(BaseModel):
     token: dict = {}
+
+
+class ScheduleCreateRequest(BaseModel):
+    kind: str
+    interval_seconds: float
+    sinks: Optional[list[str]] = None
+    severity_threshold: str = 'medium'
+    description: str = ''
+
+
+class ScheduleEnableRequest(BaseModel):
+    enabled: bool
+
+
+class SchedulerStartRequest(BaseModel):
+    poll_seconds: float = 5
 
 
 @app.get('/api/resources')
@@ -1100,6 +1118,100 @@ def evidence_pack_get(principal: Principal = Depends(require_permission('resourc
 def evidence_pack_verify(body: dict,
                          principal: Principal = Depends(require_permission('resources:read'))):
     return evidence.verify_evidence_pack(body)
+
+
+@app.get('/api/schedules')
+def schedule_list(principal: Principal = Depends(require_permission('job:read'))):
+    return scheduler.list_schedules(principal.tenant)
+
+
+@app.post('/api/schedules')
+def schedule_create(body: ScheduleCreateRequest, request: Request,
+                    principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        item = scheduler.create_schedule(
+            principal.tenant, body.kind, body.interval_seconds,
+            sinks=body.sinks, severity_threshold=body.severity_threshold,
+            description=body.description,
+        )
+    except scheduler.SchedulerError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(
+        principal, 'schedule_created', item.id,
+        {'kind': item.kind, 'interval_seconds': item.interval_seconds}, request,
+    )
+    return item.to_dict()
+
+
+@app.get('/api/schedules/{schedule_id}')
+def schedule_get(schedule_id: str,
+                 principal: Principal = Depends(require_permission('job:read'))):
+    item = scheduler.get_schedule(schedule_id, principal.tenant)
+    if item is None:
+        raise HTTPException(404, 'schedule not found')
+    return item.to_dict()
+
+
+@app.delete('/api/schedules/{schedule_id}')
+def schedule_delete(schedule_id: str, request: Request,
+                    principal: Principal = Depends(require_permission('job:create'))):
+    if not scheduler.delete_schedule(schedule_id, principal.tenant):
+        raise HTTPException(404, 'schedule not found')
+    _chained_audit(principal, 'schedule_deleted', schedule_id, {}, request)
+    return {'deleted': schedule_id, 'tenant': principal.tenant}
+
+
+@app.post('/api/schedules/{schedule_id}/enable')
+def schedule_enable(schedule_id: str, body: ScheduleEnableRequest, request: Request,
+                    principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        item = scheduler.set_enabled(schedule_id, principal.tenant, body.enabled)
+    except scheduler.SchedulerError as exc:
+        raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
+    _chained_audit(
+        principal, 'schedule_enabled', schedule_id, {'enabled': body.enabled}, request
+    )
+    return item.to_dict()
+
+
+@app.get('/api/schedules/{schedule_id}/runs')
+def schedule_runs(schedule_id: str,
+                  principal: Principal = Depends(require_permission('job:read'))):
+    return scheduler.list_runs(principal.tenant, schedule_id=schedule_id)
+
+
+@app.get('/api/scheduler/status')
+def scheduler_status(principal: Principal = Depends(require_permission('job:read'))):
+    return scheduler.status()
+
+
+@app.post('/api/scheduler/tick')
+def scheduler_tick(principal: Principal = Depends(require_permission('job:create'))):
+    return scheduler.process_due()
+
+
+@app.post('/api/scheduler/start')
+def scheduler_start(body: SchedulerStartRequest, request: Request,
+                    principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        scheduler.start(poll_seconds=body.poll_seconds)
+    except scheduler.SchedulerError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(principal, 'scheduler_started', 'scheduler', {}, request)
+    return scheduler.status()
+
+
+@app.post('/api/scheduler/stop')
+def scheduler_stop(request: Request,
+                   principal: Principal = Depends(require_permission('job:create'))):
+    scheduler.stop()
+    _chained_audit(principal, 'scheduler_stopped', 'scheduler', {}, request)
+    return scheduler.status()
+
+
+@app.get('/api/alerts')
+def alert_list(principal: Principal = Depends(require_permission('job:read'))):
+    return alert_module.recent_alerts(principal.tenant)
 
 
 @app.get('/api/handlers')

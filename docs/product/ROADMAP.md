@@ -6,9 +6,9 @@ This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.m
 
 PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
 
-## Current status (v0.27.0)
+## Current status (v0.28.0)
 
-Phases 0–9 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.27.0: 807 backend tests pass, frontend typecheck/build pass, OpenAPI v0.27.0 regenerated, Compose config valid and SBOM regenerated.
+Phases 0–10 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.28.0: 900 backend tests passed (1 pre-existing Starlette/httpx warning), frontend typecheck and production build passed, OpenAPI v0.28.0 regenerated with all scheduler/alert paths, Compose config validated and SBOM regenerated.
 
 | Phase | Version | Shipped core |
 | --- | --- | --- |
@@ -22,24 +22,35 @@ Phases 0–9 below are **shipped core previews**, each committed on its own bran
 | 7 | v0.25.0 | Inventory snapshots, drift diffs, ownership maps, saved views |
 | 8 | v0.26.0 | Manual drift checks, declarative policy bundles |
 | 9 | v0.27.0 | Bundle HMAC attestation, verifiable offline evidence packs |
+| 10 | v0.28.0 | Opt-in schedules and recorded runs, severity-filtered alerts, APIs/SDK/CLI, GUI Schedule page, TypeScript SDK and docs |
 
-**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; no automatic monitoring until Phase 10.
+**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring.
 
 ## Forward roadmap — phases 10–17
 
 The unchecked items repeated in the historical phase sections below are consolidated here. Each forward phase lists the features we intend to build and the expectations that must be met before it can be called shipped. Versions are targets, not promises.
 
-### Phase 10 — Scheduled operations and alerting (target v0.28.0)
+### Phase 10 — Scheduled operations and alerting (v0.28.0, core shipped)
 
 **Goal:** opt-in automation of checks that are currently manual, without turning PeaCloud into a compliance monitor.
 
-**Features we want to build**
-- [ ] Opt-in in-process scheduler (default off) for drift checks, inventory refresh and cost scans; tenant-scoped run history with status, duration and errors.
-- [ ] Alert sinks for log, file and signed webhook, with severity thresholds, deduplication and suppression windows.
-- [ ] Single-flight and backoff per tenant, replayable saved runs, `schedule-*` CLI commands and a GUI Schedule page.
-- [ ] TypeScript SDK.
+**Shipped core**
+- [x] Opt-in in-process scheduler (default off) for `drift_check`, `inventory_refresh` and `cost_scan`: tenant-scoped schedules, optional `PEACLOUD_SCHEDULE_FILE` persistence, single-flight and backoff per tenant/schedule, and recorded runs with status, duration, summary and error. Replay reads records only; `process_due()` is a manual tick and the daemon loop starts only with `PEACLOUD_SCHEDULER_ENABLED` plus an explicit `start()`.
+- [x] Alert sinks for `log`, `file` (JSONL) and `webhook` (allowlisted URLs, HMAC-SHA256 with `PEACLOUD_APPROVAL_SECRET`), with severity thresholds, SHA-256 dedupe and suppression windows.
+- [x] 11 API endpoints, Python SDK methods, `schedule-*` CLI commands, a GUI Schedule page, a TypeScript SDK and refreshed docs. Checks remain manual by default; automation is opt-in only.
 
-**Expectations / exit:** nothing runs unless explicitly enabled; deterministic replay of a run; tenant isolation; no provider writes; tests cover missed runs, duplicate firing and disabled mode; docs describe it as opt-in automation, **not** continuous compliance monitoring.
+**Still open**
+- [ ] Multi-worker HA-safe scheduling (in-process single-flight is per process).
+- [ ] Automatic scheduled drift detection and continuous compliance monitoring.
+- [ ] Public-key signed bundles and external trust authorities.
+- [ ] OPA/Cedar-compatible policy engines.
+- [ ] Real provider adapters.
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Expectations / exit:** criteria remain open — nothing runs unless explicitly enabled, the loop needs the flag plus `start()`, replay is recorded-only, tenant isolation and no provider writes hold; this is opt-in automation, **not** continuous compliance monitoring or automatic drift detection in the default product. All unchecked items above are required before exit.
 
 ### Phase 11 — Resource context and view sharing (target v0.29.0)
 
@@ -152,8 +163,8 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [x] 10 starter handlers: JSON validate/diff, JWT decode, hash, UUID, cron parse, tag audit, idle check, cost estimate, log redaction.
 - [x] Registry wired into the HTTP API (`GET /api/handlers`), CLI and GUI dropdown.
 - [x] Handler metadata parsed into job payload so arguments reach the handler.
-- [ ] TypeScript SDK.
-- [ ] Cron schedules and signed webhooks (safe actions first).
+- [x] TypeScript SDK (Phase 10).
+- [x] Signed webhooks (Phase 4); opt-in interval scheduling ships in Phase 10 (cron-expression schedules remain open).
 - [ ] Thin AI slice: natural language → query or dry-run plan; read-only MCP preview.
 
 **Exit:** third-party plugin works without core changes; CLI/GUI parity for top 10 actions.
@@ -230,10 +241,10 @@ The unchecked items repeated in the historical phase sections below are consolid
 
 ## Phase 7 — Drift, ownership and saved views (v0.25.0, core shipped)
 
-**Goal:** explicit, local and read-only inventory snapshots, drift diffs, tag-derived ownership and reusable views; no continuous monitoring or provider writes.
+**Goal:** explicit, local and read-only inventory snapshots, drift diffs, tag-derived ownership and reusable views; no continuous monitoring by default and no provider writes (opt-in scheduling ships in Phase 10).
 
 - [x] Tenant-scoped immutable inventory snapshots with normalized, id-sorted resources; snapshots are point-in-time copies, optionally persisted to `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset).
-- [x] Deterministic added/removed/changed drift diffs with field-level changes, severity (`high` state; `medium` region/type/provider/tags; otherwise `low`) and counts. Diffs are explicit; no polling or scheduled detection.
+- [x] Deterministic added/removed/changed drift diffs with field-level changes, severity (`high` state; `medium` region/type/provider/tags; otherwise `low`) and counts. Diffs are explicit; no provider polling and no default scheduled detection (opt-in scheduling ships in Phase 10).
 - [x] Ownership maps from case-insensitive `owner`, `team`, `cost_center` and `environment` tags with grouped resource counts/providers/environments and optional tenant cost correlation.
 - [x] Saved views with allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`), executed as read-only inventory filters; API endpoints, SDK methods, CLI commands and a frontend Drift page.
 - [ ] Automatic scheduled drift detection and notifications.
@@ -247,11 +258,11 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [ ] SOC2-ready controls.
 - [ ] Three design partners in production.
 
-**Exit:** criteria remain open — snapshots, diffs, ownership maps and views are explicit, local and read-only, with no automatic drift monitoring, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
+**Exit:** criteria remain open — snapshots, diffs, ownership maps and views are explicit, local and read-only, with no automatic drift monitoring in the default product, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
 
 ## Phase 8 — Drift checks and declarative policy bundles (v0.26.0, core shipped)
 
-**Goal:** explicit, deterministic and read-only drift-rule checks and policy bundle evaluation over existing local snapshots and inventory; no automatic monitoring, external engines or provider writes.
+**Goal:** explicit, deterministic and read-only drift-rule checks and policy bundle evaluation over existing local snapshots and inventory; no automatic monitoring by default (opt-in scheduling ships in Phase 10), external engines or provider writes.
 
 - [x] Tenant-scoped drift rule registry (`app/drift_rules.py`) with built-ins `unexpected-resource-added`, `resource-removed`, `state-changed` (high), `owner-removed` and `region-changed` (medium), condition kinds `resource_added`/`resource_removed`/`state_changed`/`field_changed`/`tag_removed` with optional `provider`/`from`/`to` filters, and manual `run_drift_check` over the latest two snapshots returning findings and severity counts. No finding store, job queue or provider calls; proposed actions are never executed.
 - [x] Validated declarative JSON policy bundles (`app/policy_bundles.py`) with `name`, `version`, `description`, `author`, a SHA-256 checksum, community trust metadata, allowlisted fields/operators and built-ins `baseline-v1` and `cost-hygiene-v1`.
@@ -267,11 +278,11 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [ ] SOC2-ready controls.
 - [ ] Three design partners in production.
 
-**Exit:** criteria remain open — checks and bundles are explicit, deterministic and read-only, with no automatic monitoring, OPA/Cedar-compatible execution, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
+**Exit:** criteria remain open — checks and bundles are explicit, deterministic and read-only, with no automatic monitoring in the default product, OPA/Cedar-compatible execution, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
 
 ## Phase 9 — Bundle attestation and offline evidence packs (v0.27.0, core shipped)
 
-**Goal:** deployment-local HMAC attestation for policy bundles plus deterministic, verifiable offline governance evidence packs; no signed releases, external trust authorities or continuous monitoring.
+**Goal:** deployment-local HMAC attestation for policy bundles plus deterministic, verifiable offline governance evidence packs; no signed releases, external trust authorities or continuous monitoring by default.
 
 - [x] `app/attestation.py`: SHA-256 content hash over canonical bundle name/version/checksum/rules and stateless HMAC tokens (`PEACLOUD_APPROVAL_SECRET`) bound to hash, issuer, issue/expiry and tier `attested`; verification and application of verified tokens tolerate malformed input.
 - [x] Optional `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` enforcement gate (default off); attestation is advisory unless explicitly enabled.
@@ -288,7 +299,26 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [ ] SOC2-ready controls.
 - [ ] Three design partners in production.
 
-**Exit:** criteria remain open — attestation is deployment-local HMAC with a shared secret and evidence packs are point-in-time local state, with no public-key/third-party signature, signed release, certification, external engine, provider write, automatic monitoring or production-readiness claim. All unchecked items above are required before exit.
+**Exit:** criteria remain open — attestation is deployment-local HMAC with a shared secret and evidence packs are point-in-time local state, with no public-key/third-party signature, signed release, certification, external engine, provider write, automatic monitoring in the default product or production-readiness claim. All unchecked items above are required before exit.
+
+## Phase 10 — Scheduled operations and alerting (v0.28.0, core shipped)
+
+**Goal:** opt-in automation of manual read-only checks, not continuous compliance monitoring or provider writes.
+
+- [x] `app/scheduler.py`: tenant-scoped schedules for `drift_check`, `inventory_refresh` and `cost_scan`, optional `PEACLOUD_SCHEDULE_FILE` persistence, single-flight/backoff, recorded runs (status/duration/summary/error) and recorded-only replay; manual `process_due()` tick and a daemon loop that starts only with `PEACLOUD_SCHEDULER_ENABLED` plus an explicit `start()`.
+- [x] `app/alerts.py`: severity thresholds, SHA-256 dedupe with `PEACLOUD_ALERT_SUPPRESSION_SECONDS` and `log`/`file`/`webhook` sinks; file JSONL via `PEACLOUD_ALERT_FILE`, webhooks allowlisted via `PEACLOUD_ALERT_WEBHOOKS` and signed with `PEACLOUD_APPROVAL_SECRET`; secret fields stripped and the recent-alert buffer capped at 500.
+- [x] 11 API endpoints, Python SDK methods, CLI commands, a GUI Schedule page, a TypeScript SDK and refreshed docs; checks remain manual by default.
+- [ ] Multi-worker HA-safe scheduling.
+- [ ] Automatic scheduled drift detection and continuous compliance monitoring.
+- [ ] Public-key signed bundles and external trust authorities.
+- [ ] OPA/Cedar-compatible policy engines.
+- [ ] Real provider adapters.
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Exit:** criteria remain open — automation is opt-in only (flag plus explicit `start()`), replay is recorded-only, tenant isolation and no provider writes hold; this is not continuous compliance monitoring, a signed release, hosted BYOC, real LLM/RAG or production readiness. All unchecked items above are required before exit.
 
 ## Anti-goals
 

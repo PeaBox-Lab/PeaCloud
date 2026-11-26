@@ -43,6 +43,9 @@ EPILOG = """examples:
   pea --role operator --tenant demo bundle-evaluate baseline-v1
   pea --role admin --tenant demo bundle-attest baseline-v1
   pea --role operator --tenant demo evidence-pack
+  pea --role admin --tenant demo schedule-create drift_check --interval 3600
+  pea --role operator --tenant demo scheduler-status
+  pea --role operator --tenant demo alerts
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -254,6 +257,29 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser('evidence-pack', help='Build a tenant-scoped evidence pack')
     evidence_verify_cmd = sub.add_parser('evidence-verify', help='Verify an evidence pack')
     evidence_verify_cmd.add_argument('--pack', required=True, help='JSON evidence pack')
+
+    sub.add_parser('schedules', help='List tenant schedules (opt-in automation)')
+    schedule_create_cmd = sub.add_parser('schedule-create', help='Create a read-only scheduled check')
+    schedule_create_cmd.add_argument('kind', help='drift_check, inventory_refresh or cost_scan')
+    schedule_create_cmd.add_argument('--interval', type=float, default=3600, help='Seconds between runs')
+    schedule_create_cmd.add_argument('--sinks', default='log', help='Comma-separated sinks: log,file,webhook')
+    schedule_create_cmd.add_argument('--threshold', default='medium', help='Minimum alert severity')
+    schedule_create_cmd.add_argument('--description', default='')
+    schedule_cmd = sub.add_parser('schedule', help='Show one schedule')
+    schedule_cmd.add_argument('id')
+    schedule_delete_cmd = sub.add_parser('schedule-delete', help='Delete a schedule')
+    schedule_delete_cmd.add_argument('id')
+    schedule_enable_cmd = sub.add_parser('schedule-enable', help='Enable a schedule')
+    schedule_enable_cmd.add_argument('id')
+    schedule_disable_cmd = sub.add_parser('schedule-disable', help='Disable a schedule')
+    schedule_disable_cmd.add_argument('id')
+    schedule_runs_cmd = sub.add_parser('schedule-runs', help='Show recorded runs for a schedule')
+    schedule_runs_cmd.add_argument('id')
+    sub.add_parser('scheduler-status', help='Show scheduler status')
+    sub.add_parser('scheduler-tick', help='Process due schedules once (manual)')
+    sub.add_parser('scheduler-start', help='Start the opt-in background loop')
+    sub.add_parser('scheduler-stop', help='Stop the background loop')
+    sub.add_parser('alerts', help='Show recent delivered alerts')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -515,6 +541,34 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         if not isinstance(pack, dict):
             raise ValueError('--pack must be a JSON object')
         return client.verify_evidence_pack(pack)
+    if command == 'schedules':
+        return client.schedules()
+    if command == 'schedule-create':
+        sinks = [item.strip() for item in args.sinks.split(',') if item.strip()]
+        return client.create_schedule(
+            args.kind, args.interval, sinks=sinks,
+            severity_threshold=args.threshold, description=args.description,
+        )
+    if command == 'schedule':
+        return client.schedule(args.id)
+    if command == 'schedule-delete':
+        return client.delete_schedule(args.id)
+    if command == 'schedule-enable':
+        return client.set_schedule_enabled(args.id, True)
+    if command == 'schedule-disable':
+        return client.set_schedule_enabled(args.id, False)
+    if command == 'schedule-runs':
+        return client.schedule_runs(args.id)
+    if command == 'scheduler-status':
+        return client.scheduler_status()
+    if command == 'scheduler-tick':
+        return client.scheduler_tick()
+    if command == 'scheduler-start':
+        return client.scheduler_start()
+    if command == 'scheduler-stop':
+        return client.scheduler_stop()
+    if command == 'alerts':
+        return client.alerts()
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -611,6 +665,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'views': ['name', 'tenant', 'description'],
         'drift-rules': ['name', 'severity', 'description', 'enabled'],
         'policy-bundles': ['name', 'version', 'trust', 'enabled'],
+        'schedules': ['id', 'kind', 'interval_seconds', 'enabled', 'next_run_at'],
+        'alerts': ['id', 'severity', 'title', 'tenant'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

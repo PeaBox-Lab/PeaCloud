@@ -428,3 +428,52 @@ class PeaCloudClient:
 
     def verify_evidence_pack(self, pack: Dict[str, Any]) -> Dict[str, Any]:
         return self._request('POST', 'evidence/verify', json_body=pack)
+
+    def schedules(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'schedules')
+
+    def create_schedule(
+        self, kind: str, interval_seconds: float, sinks: Optional[List[str]] = None,
+        severity_threshold: str = 'medium', description: str = '',
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            'kind': kind,
+            'interval_seconds': interval_seconds,
+            'severity_threshold': severity_threshold,
+            'description': description,
+        }
+        if sinks is not None:
+            body['sinks'] = sinks
+        return self._request('POST', 'schedules', json_body=body)
+
+    def schedule(self, schedule_id: str) -> Dict[str, Any]:
+        return self._request('GET', f'schedules/{schedule_id}')
+
+    def delete_schedule(self, schedule_id: str) -> Dict[str, Any]:
+        return self._request('DELETE', f'schedules/{schedule_id}')
+
+    def set_schedule_enabled(self, schedule_id: str, enabled: bool) -> Dict[str, Any]:
+        return self._request(
+            'POST', f'schedules/{schedule_id}/enable',
+            json_body={'enabled': enabled},
+        )
+
+    def schedule_runs(self, schedule_id: str) -> List[Dict[str, Any]]:
+        return self._request('GET', f'schedules/{schedule_id}/runs')
+
+    def scheduler_status(self) -> Dict[str, Any]:
+        return self._request('GET', 'scheduler/status')
+
+    def scheduler_tick(self) -> List[Dict[str, Any]]:
+        return self._request('POST', 'scheduler/tick', json_body={})
+
+    def scheduler_start(self, poll_seconds: float = 5) -> Dict[str, Any]:
+        return self._request(
+            'POST', 'scheduler/start', json_body={'poll_seconds': poll_seconds}
+        )
+
+    def scheduler_stop(self) -> Dict[str, Any]:
+        return self._request('POST', 'scheduler/stop', json_body={})
+
+    def alerts(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'alerts')

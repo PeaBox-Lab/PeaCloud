@@ -1,8 +1,8 @@
-# PeaCloud v0.27.0 — Developer Preview
+# PeaCloud v0.28.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, tenant-scoped inventory snapshots with drift diffs, tag-derived ownership maps, saved read-only views, manual drift-rule checks, declarative policy bundles evaluated offline, deployment-local bundle attestation, verifiable offline governance evidence packs, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, tenant-scoped inventory snapshots with drift diffs, tag-derived ownership maps, saved read-only views, manual drift-rule checks, declarative policy bundles evaluated offline, deployment-local bundle attestation, verifiable offline governance evidence packs, opt-in scheduling of read-only checks with severity-filtered alert sinks, a CLI and a Python SDK.
 
-> **Status:** Phase 9 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. Snapshots, diffs, ownership maps and saved views are explicit, local and read-only: snapshots are point-in-time copies of the current inventory, diffs never poll providers and views only filter inventory. Drift checks and policy bundles are invoked explicitly: rules and bundles are deterministic and read-only, checks are manual and proposed actions are never executed. There is no continuous automatic drift monitoring, no background scheduler and no OPA/Cedar-compatible execution or external policy engine. The hash-chained audit export is not a compliance certification. Bundle and evidence-pack attestation use deployment-local HMAC with the existing `PEACLOUD_APPROVAL_SECRET` shared secret: this is not a signed software release, a public-key/third-party signature, SOC2 or any certification, and it is not production readiness. Evidence packs are point-in-time JSON assembled on demand from already-shipped local state; there is no continuous monitoring, provider write, network call or external policy engine. Bundle attestation is advisory by default and is only enforced when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy.
+> **Status:** Phase 10 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. Snapshots, diffs, ownership maps and saved views are explicit, local and read-only: snapshots are point-in-time copies of the current inventory, diffs never poll providers and views only filter inventory. Drift checks and policy bundles are invoked explicitly: rules and bundles are deterministic and read-only, checks are manual and proposed actions are never executed. Checks remain manual by default: Phase 10 scheduling is opt-in only — the background loop starts only when `PEACLOUD_SCHEDULER_ENABLED` is truthy and `start()` is explicitly invoked — and it reuses read-only checks rather than providing automatic drift detection in the default product. There is no OPA/Cedar-compatible execution or external policy engine. The hash-chained audit export is not a compliance certification. Bundle and evidence-pack attestation use deployment-local HMAC with the existing `PEACLOUD_APPROVAL_SECRET` shared secret: this is not a signed software release, a public-key/third-party signature, SOC2 or any certification, and it is not production readiness. Evidence packs are point-in-time JSON assembled on demand from already-shipped local state; they are not collected continuously and involve no provider write, network call or external policy engine. Bundle attestation is advisory by default and is only enforced when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy.
 
 ## Quick start (Docker)
 
@@ -37,6 +37,8 @@ For real costs, point `PEACLOUD_COST_FILE` at a FOCUS-style JSON array or JSONL 
 Self-service quotas come from `PEACLOUD_QUOTAS` (JSON array, e.g. `[{"tenant":"demo","max_environments":5,"max_monthly_usd":200}]`). `PEACLOUD_WEBHOOK_SECRET` is the shared secret used to verify GitHub HMAC-SHA256 and GitLab token webhooks; it must be set before the webhook endpoint will accept requests, and it is never logged. See `.env.example` for both.
 
 `PEACLOUD_APPROVAL_SECRET` is the shared secret for MCP/apply approval tokens, bundle attestation and evidence-pack attestation. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. Rotating it invalidates previously issued attestations. The secret is never logged and is never included in evidence packs. `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` (default `false`) optionally enforces bundle attestation; leave it off unless attestations are issued in the same deployment. HMAC attestation is deployment-local, not a signed release or third-party signature. `PEACLOUD_ALLOW_APPLY` (default `false`) gates mutating apply adapters and must be combined with explicit approval and `confirm=true`; leave it false until a real adapter exists. `PEACLOUD_AUDIT_CHAIN_FILE` optionally persists the hash-chained audit export to a path; when unset the chain is in-memory only. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`). `PEACLOUD_SNAPSHOT_FILE` optionally persists snapshots to a durable JSON file; when unset, snapshots are in-memory only. `PEACLOUD_DRIFT_RULES` optionally loads custom drift rule specs from a JSON list; when unset, only the built-in rules are available.
+
+`PEACLOUD_SCHEDULER_ENABLED` (default `false`) gates the opt-in scheduler: no thread starts at import and `start()` only runs a loop when it is truthy. `PEACLOUD_SCHEDULE_FILE` optionally persists tenant schedules and recorded runs as JSON (in-memory when unset). `PEACLOUD_ALERT_FILE` optionally appends alerts as JSONL; `PEACLOUD_ALERT_WEBHOOKS` is an optional JSON list of allowlisted webhook URLs signed with the existing `PEACLOUD_APPROVAL_SECRET` (no URL means webhook delivery refuses). `PEACLOUD_ALERT_SUPPRESSION_SECONDS` (default 300) sets the SHA-256 dedupe suppression window; secret fields are stripped from payloads and the in-memory recent-alert buffer is capped at 500.
 
 ## Authentication
 
@@ -154,12 +156,28 @@ python -m pea --role auditor --tenant demo evidence-pack
 python -m pea --role auditor --tenant demo evidence-verify --pack "$(cat evidence-pack.json)"
 ```
 
+```bash
+# opt-in scheduling and alerts (Phase 10 core preview)
+python -m pea --role operator --tenant demo schedules
+python -m pea --role operator --tenant demo schedule-create drift_check --interval 3600 --sinks log file --threshold high --description "hourly drift"
+python -m pea --role operator --tenant demo schedule SCHEDULE_ID
+python -m pea --role operator --tenant demo schedule-enable SCHEDULE_ID
+python -m pea --role operator --tenant demo schedule-disable SCHEDULE_ID
+python -m pea --role operator --tenant demo scheduler-status
+python -m pea --role operator --tenant demo scheduler-tick              # manual due-schedule tick
+python -m pea --role operator --tenant demo scheduler-start             # requires PEACLOUD_SCHEDULER_ENABLED=true
+python -m pea --role operator --tenant demo scheduler-stop
+python -m pea --role operator --tenant demo alerts
+python -m pea --role operator --tenant demo schedule-delete SCHEDULE_ID
+```
+
 ```python
 from pea import PeaCloudClient
 
 with PeaCloudClient(role='operator', tenant='demo') as client:
     job = client.enqueue('json_validate', metadata={'text': '{"ok": true}'})
     print(client.job(job['id']))
+    print(client.scheduler_status())  # opt-in scheduling; see client.schedules() / client.alerts()
 ```
 
 Run `python -m pea --help` for all commands. Full API reference: [`docs/api/OPENAPI.md`](docs/api/OPENAPI.md).
@@ -196,7 +214,7 @@ Broken plugins are reported and skipped; they never crash a worker.
 
 ## Drift and ownership
 
-Explicit, local and read-only — no provider polling or continuous automatic drift monitoring.
+Explicit, local and read-only — no provider polling. Drift checks remain manual by default; optional scheduled checks are opt-in only.
 
 - **Snapshots:** `POST /api/snapshots` captures an immutable, normalized and id-sorted copy of the current tenant inventory. `PEACLOUD_SNAPSHOT_FILE` persists snapshots as JSON; unset means in-memory only.
 - **Drift diffs:** `POST /api/snapshots/diff` (or `GET /api/snapshots/diff-latest`) reports added/removed/changed resources with field-level changes, counts and severity (`high` state; `medium` region/type/provider/tags; otherwise `low`). Diffs only compare local snapshots.
@@ -205,7 +223,7 @@ Explicit, local and read-only — no provider polling or continuous automatic dr
 
 ## Policy checks
 
-Explicit, local and read-only — checks are invoked manually and proposed actions are never executed.
+Explicit, local and read-only — checks are manual by default (opt-in schedules may invoke them) and proposed actions are never executed.
 
 - **Drift rules:** `GET /api/drift-rules` lists tenant-scoped rules. Built-ins: `unexpected-resource-added` (high), `resource-removed` (high), `state-changed` (high), `owner-removed` (medium) and `region-changed` (medium). Conditions support `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed` with optional `provider`/`from`/`to` filters. `POST /api/drift/check` diffs the latest two snapshots and returns findings plus severity counts; findings are not stored, queued or applied. Custom rules come from `PEACLOUD_DRIFT_RULES` (JSON list) or explicit registration.
 - **Policy bundles:** declarative JSON specs with `name`, `version`, `description`, `author`, a SHA-256 checksum and community trust metadata. Conditions use allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`). Built-ins: `baseline-v1` and `cost-hygiene-v1`. Register via `POST /api/policy-bundles` (`job:create`), evaluate offline via `POST /api/policy-bundles/{name}/evaluate`, export via `GET /api/policy-bundles/{name}/export` (`format: peacloud-policy-bundle-v1`), and delete via `DELETE /api/policy-bundles/{name}` (`job:create`). No global rule registration, OPA/Cedar execution or finding-store writes. The GUI has a Policy page for drift checks and bundle evaluation/export.
@@ -217,6 +235,15 @@ Deployment-local, on demand and verifiable offline — not a signed release or c
 - **Bundle attestation:** `POST /api/policy-bundles/{name}/attest` issues a stateless HMAC token bound to the bundle's canonical content hash (name/version/checksum/rules), issuer, issue/expiry and tier `attested` (default issuer `local-admin`, TTL 3600s). `POST /api/policy-bundles/{name}/apply-attestation` takes `{"token": "..."}` and records a verified attestation, upgrading bundle trust to `attested`; invalid tokens are rejected. `POST /api/policy-bundles/{name}/verify-attestation` checks a token (`{"token": "..."}`) and returns `valid`, `tier` and `reason`; malformed input does not raise. `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` (default `false`) is the only enforcement gate; attestation is advisory otherwise.
 - **Evidence packs:** `GET /api/evidence/pack` assembles a point-in-time `peacloud-evidence-pack-v1` JSON pack from existing local audit-chain, policy bundle, drift rule, snapshot, drift-check and ownership state for the caller's tenant (`include` narrows the sections). `generated_at` is recorded but excluded from the pack's SHA-256 `content_hash`, so identical state hashes identically. With the approval secret configured the pack has `attestation.tier='attested'` and an HMAC over format + tenant + content hash; otherwise it is `unattested` with no signature. `POST /api/evidence/verify` re-checks format, hash and signature and returns checks/reason without raising. SDK: `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack` and `verify_evidence_pack`.
 - **Scope:** HMAC uses a shared secret in this deployment — no public-key signatures, third-party trust authorities, external policy engines, provider writes or network calls. Packs contain no secrets and are not collected continuously. This is not SOC2 or any certification and does not imply production readiness. The GUI has an Evidence page for these surfaces.
+
+## Scheduling and alerts
+
+Opt-in automation of existing read-only checks — not continuous compliance monitoring or automatic drift detection in the default product. Checks stay manual unless a schedule is created and a tick or the explicitly started loop runs it.
+
+- **Schedules:** tenant-scoped `drift_check`, `inventory_refresh` and `cost_scan` schedules with an interval, severity threshold and `log`/`file`/`webhook` sinks. Single-flight per tenant/schedule with failure backoff; `PEACLOUD_SCHEDULE_FILE` optionally persists schedules and recorded runs (status/duration/summary/error). Replay re-reads recorded runs without re-execution.
+- **Control:** `POST /api/scheduler/tick` (`pea scheduler-tick`) processes due schedules as a manual tick. The daemon loop starts only when `PEACLOUD_SCHEDULER_ENABLED` is truthy **and** `start()` is invoked via `POST /api/scheduler/start` or `pea scheduler-start`; `GET /api/scheduler/status` reports loop state, and `POST /api/scheduler/stop` stops it.
+- **Alerts:** severity-threshold filtered and SHA-256 deduplicated with a `PEACLOUD_ALERT_SUPPRESSION_SECONDS` window. The file sink appends JSONL to `PEACLOUD_ALERT_FILE`; the webhook sink posts to URLs allowlisted in `PEACLOUD_ALERT_WEBHOOKS` with HMAC-SHA256 signatures reusing `PEACLOUD_APPROVAL_SECRET` (no URL means no delivery). Secret fields are stripped and the in-memory recent-alert buffer is capped at 500.
+- **Scope:** runners reuse the existing read-only functions; no provider writes, no autonomous remediation and no external policy engine. Python SDK: `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop`, `alerts`. A frontend Schedule page and a TypeScript SDK expose the same surfaces.
 
 ## Cost-aware operations
 
@@ -344,12 +371,23 @@ Tenant-scoped plans and a durable hash-chained audit export; not a provider writ
 | POST | `/api/policy-bundles/{name}/verify-attestation` | `resources:read` |
 | GET | `/api/evidence/pack` | `resources:read` |
 | POST | `/api/evidence/verify` | `resources:read` |
+| GET | `/api/schedules` | `job:read` |
+| POST | `/api/schedules` | `job:create` |
+| GET | `/api/schedules/{schedule_id}` | `job:read` |
+| DELETE | `/api/schedules/{schedule_id}` | `job:create` |
+| POST | `/api/schedules/{schedule_id}/enable` | `job:create` |
+| GET | `/api/schedules/{schedule_id}/runs` | `job:read` |
+| GET | `/api/scheduler/status` | `job:read` |
+| POST | `/api/scheduler/tick` | `job:create` |
+| POST | `/api/scheduler/start` | `job:create` |
+| POST | `/api/scheduler/stop` | `job:create` |
+| GET | `/api/alerts` | `job:read` |
 
 Jobs support `priority` (`low`/`normal`/`high`), `metadata`, `max_attempts` (1–10), idempotency keys, retry backoff, cancellation, and a dead-letter queue.
 
 ## Roadmap
 
-The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit → drift, ownership and saved views → manual drift checks and declarative policy bundles → deployment-local bundle attestation and offline evidence packs.
+The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit → drift, ownership and saved views → manual drift checks and declarative policy bundles → deployment-local bundle attestation and offline evidence packs → opt-in scheduling and severity-filtered alerts.
 
 ## License
 

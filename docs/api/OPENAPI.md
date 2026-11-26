@@ -123,6 +123,17 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | POST | `/api/policy-bundles/{name}/verify-attestation` | `resources:read` | Verify `{token}` and return valid/tier/reason |
 | GET | `/api/evidence/pack` | `resources:read` | Assemble a point-in-time `peacloud-evidence-pack-v1` JSON pack |
 | POST | `/api/evidence/verify` | `resources:read` | Verify a pack body and return checks/reason |
+| GET | `/api/schedules` | `job:read` | List tenant schedules |
+| POST | `/api/schedules` | `job:create` | Create a tenant schedule from `{kind, interval, sinks, threshold, description}` |
+| GET | `/api/schedules/{schedule_id}` | `job:read` | One tenant schedule |
+| DELETE | `/api/schedules/{schedule_id}` | `job:create` | Delete a tenant schedule |
+| POST | `/api/schedules/{schedule_id}/enable` | `job:create` | Set `{"enabled": true|false}` on a tenant schedule |
+| GET | `/api/schedules/{schedule_id}/runs` | `job:read` | Recorded runs (status/duration/summary/error); no re-execution |
+| GET | `/api/scheduler/status` | `job:read` | Scheduler enablement and daemon loop state |
+| POST | `/api/scheduler/tick` | `job:create` | Process due schedules manually |
+| POST | `/api/scheduler/start` | `job:create` | Start the daemon loop (requires `PEACLOUD_SCHEDULER_ENABLED`) |
+| POST | `/api/scheduler/stop` | `job:create` | Stop the daemon loop |
+| GET | `/api/alerts` | `job:read` | Recent tenant alerts filtered by severity threshold |
 
 ### Enqueue parameters
 
@@ -206,7 +217,7 @@ A tenant-scoped plan/approve/confirm/execute flow; no network or provider SDK ca
 
 ### Snapshots, drift, ownership and views (Phase 7 core preview)
 
-Everything here is explicit, local and read-only. No provider polling or continuous automatic drift monitoring exists.
+Everything here is explicit, local and read-only. There is no provider polling; drift checks remain manual by default and optional scheduled checks are opt-in only (Phase 10).
 
 1. **Snapshots and diffs:** `POST /api/snapshots` takes `{"name":"..."}` and captures an immutable, normalized and id-sorted copy of the caller's current inventory. `GET /api/snapshots`, `GET /api/snapshots/latest` and `GET /api/snapshots/{snapshot_id}` read tenant snapshots. `POST /api/snapshots/diff` takes `{"from_id":"...","to_id":"..."}`; `GET /api/snapshots/diff-latest` diffs the two most recent snapshots. Diffs list added/removed/changed resources with field-level changes, counts and severity (`high` state; `medium` region/type/provider/tags; otherwise `low`). Snapshots read only the existing inventory; no provider SDK calls are added. `PEACLOUD_SNAPSHOT_FILE` optionally persists snapshots to a JSON file; unset means in-memory only.
 2. **Ownership:** `GET /api/ownership` groups resources by owner derived from case-insensitive `owner`, `team`, `cost_center` and `environment` tags; missing values become `unassigned`. Responses include counts by group, providers and environments. `GET /api/ownership/costs` optionally correlates groups with the caller's existing tenant costs. No tag or resource is modified.
@@ -216,7 +227,7 @@ CLI equivalents: `snapshot-create`, `snapshots`, `snapshot-latest`, `snapshot ID
 
 ### Drift checks and policy bundles (Phase 8 core preview)
 
-Explicit, deterministic and read-only throughout. Checks are invoked by the caller; rules and bundles never write findings, queue jobs, call providers or execute proposed actions. There is no background scheduler and no OPA/Cedar-compatible engine.
+Explicit, deterministic and read-only throughout. Checks are invoked by the caller; rules and bundles never write findings, queue jobs, call providers or execute proposed actions. Checks remain manual by default; any scheduling is opt-in (Phase 10) via a manual tick or an explicitly enabled daemon loop. There is no OPA/Cedar-compatible engine.
 
 1. **Snapshot → drift check flow:** take a point-in-time copy with `POST /api/snapshots` (repeat to create a second point in time), then call `POST /api/drift/check`. The check diffs the tenant's two most recent local snapshots, applies the tenant-scoped rules and returns findings plus severity counts. No finding store or job queue is involved. `GET /api/drift-rules` lists the registry, including built-ins `unexpected-resource-added` (high), `resource-removed` (high), `state-changed` (high), `owner-removed` (medium) and `region-changed` (medium). Rule conditions use `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed`, with optional `provider`/`from`/`to` filters. Custom rules load from `PEACLOUD_DRIFT_RULES` (JSON list) or via explicit registration.
 2. **Bundle validation and evaluation:** `GET /api/policy-bundles` lists tenant bundles and `GET /api/policy-bundles/{name}` reads one spec. `POST /api/policy-bundles` takes a declarative JSON spec (`name`, `version`, `description`, `author`, conditions and community trust metadata); validation enforces allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`) and computes a SHA-256 checksum. Built-ins are `baseline-v1` and `cost-hygiene-v1`. `POST /api/policy-bundles/{name}/evaluate` evaluates the bundle entirely against the caller's tenant inventory and returns read-only findings; `GET /api/policy-bundles/{name}/export` emits `format: peacloud-policy-bundle-v1`; `DELETE /api/policy-bundles/{name}` removes a tenant bundle (`job:create`). No global policy rule registration, OPA/Cedar execution or finding-store writes.
@@ -233,9 +244,19 @@ Deployment-local and offline throughout: HMAC uses the existing `PEACLOUD_APPROV
 
 CLI equivalents: `bundle-attest NAME`, `bundle-apply-attestation NAME TOKEN` (TOKEN is a JSON object), `bundle-verify-attestation NAME TOKEN`, `evidence-pack` and `evidence-verify [--pack JSON]`. SDK methods: `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack` and `verify_evidence_pack`.
 
+### Scheduling and alerts (Phase 10 core preview)
+
+Opt-in automation of existing read-only checks — not continuous compliance monitoring or automatic drift detection in the default product. Nothing runs on a timer by default: `app/scheduler.py` starts no thread at import, and the daemon loop starts only when `PEACLOUD_SCHEDULER_ENABLED` is truthy and `start()` is invoked (`POST /api/scheduler/start` or `pea scheduler-start`).
+
+1. **Create → tick/start → inspect:** `POST /api/schedules` (`job:create`) registers a tenant-scoped `drift_check`, `inventory_refresh` or `cost_scan` schedule with an interval, severity threshold, sinks and description. `POST /api/schedules/{schedule_id}/enable` takes `{"enabled": true|false}`. `POST /api/scheduler/tick` (`job:create`) processes due schedules on demand; `POST /api/scheduler/start` / `POST /api/scheduler/stop` control the explicitly enabled daemon loop, and `GET /api/scheduler/status` reports state. `GET /api/schedules/{schedule_id}/runs` returns recorded runs; replay reads records only and never re-executes a check.
+2. **Execution model:** runners reuse the existing read-only functions; a per-tenant/schedule single-flight prevents overlapping runs in the process and failures apply backoff. There are no provider writes, no external policy engine and no autonomous remediation. `PEACLOUD_SCHEDULE_FILE` optionally persists schedules and runs as JSON (in-memory when unset); multi-worker HA-safe scheduling is not implemented.
+3. **Alert delivery:** sinks are `log`, `file` (JSONL at `PEACLOUD_ALERT_FILE`) and `webhook` (HMAC-SHA256-signed payloads to URLs allowlisted in `PEACLOUD_ALERT_WEBHOOKS` using `PEACLOUD_APPROVAL_SECRET`; no URL means delivery refuses). Findings pass a per-schedule severity threshold and SHA-256 dedupe with a `PEACLOUD_ALERT_SUPPRESSION_SECONDS` (default 300) window. Secret fields are stripped, `GET /api/alerts` (`job:read`) returns recent tenant alerts and the in-memory buffer is capped at 500. Webhook HMAC is deployment-local, not a public-key signature or a signed release.
+
+CLI equivalents: `schedules`, `schedule-create KIND --interval SECONDS [--sinks ...] [--threshold LEVEL] [--description TEXT]`, `schedule ID`, `schedule-delete ID`, `schedule-enable ID`, `schedule-disable ID`, `scheduler-status`, `scheduler-tick`, `scheduler-start`, `scheduler-stop` and `alerts`. SDK methods: `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop` and `alerts`; a TypeScript SDK and a GUI Schedule page mirror these surfaces.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–9); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle`, `delete_policy_bundle`, `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack` and `verify_evidence_pack`:
+Everything above is available through the `pea` CLI (Phases 1–10); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle`, `delete_policy_bundle`, `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack`, `verify_evidence_pack`, `schedules`, `create_schedule`, `schedule`, `delete_schedule`, `set_schedule_enabled`, `schedule_runs`, `scheduler_status`, `scheduler_tick`, `scheduler_start`, `scheduler_stop` and `alerts`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -305,6 +326,17 @@ python -m pea --role operator --tenant demo bundle-apply-attestation baseline-v1
 python -m pea --role operator --tenant demo bundle-verify-attestation baseline-v1 TOKEN
 python -m pea --role auditor --tenant demo evidence-pack
 python -m pea --role auditor --tenant demo evidence-verify --pack "$(cat evidence-pack.json)"
+python -m pea --role operator --tenant demo schedules
+python -m pea --role operator --tenant demo schedule-create drift_check --interval 3600 --sinks log file --threshold high --description "hourly drift"
+python -m pea --role operator --tenant demo schedule SCHEDULE_ID
+python -m pea --role operator --tenant demo schedule-enable SCHEDULE_ID
+python -m pea --role operator --tenant demo schedule-disable SCHEDULE_ID
+python -m pea --role operator --tenant demo scheduler-status
+python -m pea --role operator --tenant demo scheduler-tick
+python -m pea --role operator --tenant demo scheduler-start
+python -m pea --role operator --tenant demo scheduler-stop
+python -m pea --role operator --tenant demo alerts
+python -m pea --role operator --tenant demo schedule-delete SCHEDULE_ID
 python -m pea --json metrics
 ```
 
