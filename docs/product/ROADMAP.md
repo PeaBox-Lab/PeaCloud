@@ -6,6 +6,127 @@ This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.m
 
 PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
 
+## Current status (v0.27.0)
+
+Phases 0–9 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.27.0: 807 backend tests pass, frontend typecheck/build pass, OpenAPI v0.27.0 regenerated, Compose config valid and SBOM regenerated.
+
+| Phase | Version | Shipped core |
+| --- | --- | --- |
+| 0 | v0.18.0 | Auth/RBAC, tenant audit, queue backoff and idempotency, rate limits, GUI, Compose/CI |
+| 1 | v0.19.0 | `pea` CLI, Python SDK, handler registry, plugins, generated OpenAPI |
+| 2 | v0.20.0 | Read-only AWS/Azure/GCP/Kubernetes inventory, policy findings, read-only SQL |
+| 3 | v0.21.0 | FOCUS cost ingestion, budgets, anomalies, rightsizing, estimates |
+| 4 | v0.22.0 | Workflow DAGs, service catalog, CI generators, signed webhooks |
+| 5 | v0.23.0 | Governed MCP tools, deterministic ask, runbooks, marketplace, SBOM |
+| 6 | v0.24.0 | Guarded apply plans, approval tokens, hash-chained audit export |
+| 7 | v0.25.0 | Inventory snapshots, drift diffs, ownership maps, saved views |
+| 8 | v0.26.0 | Manual drift checks, declarative policy bundles |
+| 9 | v0.27.0 | Bundle HMAC attestation, verifiable offline evidence packs |
+
+**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; no automatic monitoring until Phase 10.
+
+## Forward roadmap — phases 10–17
+
+The unchecked items repeated in the historical phase sections below are consolidated here. Each forward phase lists the features we intend to build and the expectations that must be met before it can be called shipped. Versions are targets, not promises.
+
+### Phase 10 — Scheduled operations and alerting (target v0.28.0)
+
+**Goal:** opt-in automation of checks that are currently manual, without turning PeaCloud into a compliance monitor.
+
+**Features we want to build**
+- [ ] Opt-in in-process scheduler (default off) for drift checks, inventory refresh and cost scans; tenant-scoped run history with status, duration and errors.
+- [ ] Alert sinks for log, file and signed webhook, with severity thresholds, deduplication and suppression windows.
+- [ ] Single-flight and backoff per tenant, replayable saved runs, `schedule-*` CLI commands and a GUI Schedule page.
+- [ ] TypeScript SDK.
+
+**Expectations / exit:** nothing runs unless explicitly enabled; deterministic replay of a run; tenant isolation; no provider writes; tests cover missed runs, duplicate firing and disabled mode; docs describe it as opt-in automation, **not** continuous compliance monitoring.
+
+### Phase 11 — Resource context and view sharing (target v0.29.0)
+
+**Goal:** make inventory easier to navigate and share, still read-only.
+
+**Features we want to build**
+- [ ] Relationship maps inferred from tags/metadata (`depends_on`, parent references, Kubernetes owner refs) with cycle detection and read-only graph queries.
+- [ ] Multi-account/project discovery expansion (AWS organizations/roles, Azure subscriptions, GCP projects, Kubernetes contexts) behind explicit configuration.
+- [ ] Saved-view ownership, visibility and role-gated sharing; tenant-scoped.
+
+**Expectations / exit:** all queries read-only; no cross-tenant leakage; relationship inference documented as heuristic rather than authoritative; no provider writes; graph and share controls exposed in CLI/GUI.
+
+### Phase 12 — External policy engines and trust tiers (target v0.30.0)
+
+**Goal:** connect to external policy tooling and strengthen bundle trust without executing untrusted code by default.
+
+**Features we want to build**
+- [ ] External engine adapter interface for OPA/Cedar-compatible or Cloud Custodian-style evaluation, opt-in and isolated; the built-in evaluator remains the default.
+- [ ] Public-key signed bundles with published keys, trust tiers (`community`, `attested`, `signed`), key rotation and revocation.
+- [ ] External trust authority for bundle/key fetch with pinned checksums; registration requires explicit approval.
+
+**Expectations / exit:** no bundled external engine binary; signature verification failure blocks registration/evaluation; offline verification path exists; docs clearly separate **bundle signatures** from **signed software releases**; no provider writes.
+
+### Phase 13 — Credentialed provider adapters and guarded real apply (target v0.31.0)
+
+**Goal:** make the apply path real, but only under explicit, revocable gates.
+
+**Features we want to build**
+- [ ] Read-only credential expansion with lazy SDK imports, per-source error isolation and the multi-account discovery from Phase 11.
+- [ ] Guarded apply adapters for AWS/Azure/GCP/Kubernetes behind `PEACLOUD_ALLOW_APPLY=true`, reusing approval tokens, `confirm=true` and risk gates; idempotency keys and dry-run default.
+- [ ] Per-provider/per-action capability matrix, rollback where supported, and redaction of credentials in logs and exports.
+
+**Expectations / exit:** real provider writes occur only when every gate is satisfied; `dry-run` stays the default; `provider-stub` continues to refuse; CI tests use mocked/recorded SDKs with no live cloud; revoking credentials stops all actions; every apply is captured in the audit chain.
+
+### Phase 14 — Cost reconciliation and delivery proof (target v0.32.0)
+
+**Goal:** prove cost numbers and self-service claims with reproducible evidence.
+
+**Features we want to build**
+- [ ] Reconciliation against a real FOCUS export with variance reporting.
+- [ ] CI cost-gate examples for GitHub Actions and GitLab CI.
+- [ ] Rightsizing acceptance flow: read-only recommendation → guarded apply via Phase 13.
+- [ ] Preview environment delivered in under 10 minutes against a real provider with guardrails and verified teardown.
+- [ ] Published savings case study with inputs and assumptions.
+
+**Expectations / exit:** numbers measured from real exports; no fabricated savings; case study is reproducible; teardown verified; no production-readiness claim.
+
+### Phase 15 — Enterprise identity and persistence (target v0.33.0)
+
+**Goal:** durable, self-hostable multi-tenant operation with real identity integration.
+
+**Features we want to build**
+- [ ] SSO/SAML/SCIM with group-to-role and tenant mapping; dev header auth remains opt-in for local use.
+- [ ] Restore/introduce Postgres and row-level security scaffolding for durable queue, audit and snapshots, with migration tooling.
+- [ ] Full RBAC on saved views, shares and bundles; tenant lifecycle with export on disable/delete.
+
+**Expectations / exit:** tenant isolation enforced in both API and database; migration tested on a copy of live data; self-hostable only — no hosted BYOC claim; no silent production data migration.
+
+### Phase 16 — Governed intelligence (target v0.34.0)
+
+**Goal:** add real LLM/RAG assistance without loosening the approval boundary.
+
+**Features we want to build**
+- [ ] Real LLM/RAG over org documents with tenant-scoped retrieval, allowlisted sources, citations, prompt-injection defenses and deterministic fallback.
+- [ ] Agent proposals routed through the Phase 6/13 approval machinery; every tool call audited.
+- [ ] Offline evaluation suite and red-team prompts, plus token/cost budget guardrails.
+
+**Expectations / exit:** no autonomous actions; eval suite gates releases; fallback remains usable without a model; no claim of autonomous operations.
+
+### Phase 17 — Release assurance and v1.0 (target v1.0.0)
+
+**Goal:** earn the right to call PeaCloud production-ready.
+
+**Features we want to build**
+- [ ] Reproducible builds, signed software releases and signed SBOMs.
+- [ ] High-availability deployment: multiple workers, durable queue/state, health checks and documented failover.
+- [ ] SOC2-ready control evidence, a third-party audit, and three design partners running in production.
+
+**Expectations / exit:** v1.0 is declared only when every gate above passes. Until then all phases remain "core preview", and no production-readiness, certification or autonomous-operations claim is made.
+
+### Definition of done for every phase
+
+- [ ] Backend tests, frontend typecheck and production build pass.
+- [ ] OpenAPI and SBOM regenerated; Compose config validated.
+- [ ] Docs and CHANGELOG updated with a real verification result (no placeholder).
+- [ ] One commit on a dedicated phase branch; no push, PR or merge without an explicit request.
+
 ## Phase 0 — Foundation (v0.18.0, weeks 1–4, in progress)
 
 **Goal:** safe to demo, safe to install, honest documentation.
