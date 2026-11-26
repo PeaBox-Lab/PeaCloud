@@ -1,7 +1,47 @@
 services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build: .
     ports: ["8000:8000"]
+    environment:
+      # Developer preview ONLY. Set PEACLOUD_DEV_MODE=false and provide a JWT
+      # secret before exposing this service outside your machine.
+      PEACLOUD_DEV_MODE: "true"
+      PEACLOUD_REDIS_URL: redis://redis:6379/0
+      PEACLOUD_RATE_LIMIT_PER_MINUTE: "100"
+    depends_on:
+      redis:
+        condition: service_healthy
+
   worker:
     build: .
-    command: ["python","-m","app.workers.worker"]
+    command: ["python", "-m", "app.workers.worker"]
+    environment:
+      PEACLOUD_DEV_MODE: "true"
+      PEACLOUD_REDIS_URL: redis://redis:6379/0
+      WORKER_COUNT: "2"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: node:20-alpine
+    working_dir: /app
+    volumes: ["./frontend:/app"]
+    ports: ["5173:5173"]
+    environment:
+      VITE_API_PROXY: http://api:8000
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    depends_on: [api]
+
+volumes:
+  redis-data:

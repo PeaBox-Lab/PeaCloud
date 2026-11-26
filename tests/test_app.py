@@ -1,14 +1,18 @@
+import time as real_time
+from types import SimpleNamespace
+
 from fastapi.testclient import TestClient
+import app.jobs as jobs_module
 from app.main import app
 from app.jobs import Queue
 c = TestClient(app)
 
 
 def test_health(): 
-    assert c.get('/api/health').json()['version'] == '0.17.0'
+    assert c.get('/api/health').json()['version'] == '0.18.0'
 
-def test_viewer_denied(): 
-    assert c.post('/api/jobs/diagnostic', headers={'X-Role': 'viewer'}).status_code == 403
+def test_viewer_denied(dev_headers): 
+    assert c.post('/api/jobs/diagnostic', headers=dev_headers('viewer')).status_code == 403
 
 def test_success(): 
     q = Queue() 
@@ -17,13 +21,16 @@ def test_success():
     result = q.complete(result['id'], 'done') 
     assert result['status'] == 'succeeded'
 
-def test_retry_dead_letter(): 
-    q = Queue() 
+def test_retry_dead_letter(monkeypatch): 
+    q = Queue(use_redis=False) 
     j = q.enqueue('test-fail', {'tenant': 't'}, 2) 
     # first fail 
     result = q.claim(); 
     result = q.fail(result['id'], RuntimeError('boom')) 
     assert result['status'] == 'queued' 
+    # advance past the exponential backoff before reclaiming
+    base = real_time.time()
+    monkeypatch.setattr(jobs_module, 'time', SimpleNamespace(time=lambda: base + 10))
     # second fail 
     result = q.claim(); 
     result = q.fail(result['id'], RuntimeError('boom')) 
@@ -35,13 +42,13 @@ def test_idempotency():
     b = q.enqueue('diagnostic', {'tenant': 't'}, 3, 'k') 
     assert a['id'] == b['id']
 
-def test_cancel_tenant(): 
-    j = c.post('/api/jobs/diagnostic', headers={'X-Role': 'operator', 'X-Tenant': 'a'}).json()['id'] 
-    assert c.post(f'/api/jobs/{j}/cancel', headers={'X-Role': 'operator', 'X-Tenant': 'b'}).status_code == 403 
-    assert c.post(f'/api/jobs/{j}/cancel', headers={'X-Role': 'operator', 'X-Tenant': 'a'}).json()['status'] == 'cancelled'
+def test_cancel_tenant(dev_headers): 
+    j = c.post('/api/jobs/diagnostic', headers=dev_headers(tenant='a')).json()['id'] 
+    assert c.post(f'/api/jobs/{j}/cancel', headers=dev_headers(tenant='b')).status_code == 403 
+    assert c.post(f'/api/jobs/{j}/cancel', headers=dev_headers(tenant='a')).json()['status'] == 'cancelled'
 
-def test_attempt_bounds(): 
-    assert c.post('/api/jobs/diagnostic?max_attempts=11', headers={'X-Role': 'operator'}).status_code == 400
+def test_attempt_bounds(dev_headers): 
+    assert c.post('/api/jobs/diagnostic?max_attempts=11', headers=dev_headers()).status_code == 400
 
 def test_priority_ordering(): 
     q = Queue() 

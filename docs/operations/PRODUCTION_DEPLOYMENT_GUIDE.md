@@ -1,41 +1,30 @@
-# PeaCloud v0.16.0 Production Deployment Guide
+# Deployment Guide — v0.18.0
 
-**Status:** Production-line / Pre-GA.
+> The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 
-This Markdown companion summarizes the Word guide. Use the DOCX for the full runbook, tables, role ownership, rollout gates and checklists.
+## Developer preview (local/private)
 
-## Required architecture
-- HTTPS load balancer/WAF or Nginx
-- React GUI
-- 2+ FastAPI replicas
-- 2+ worker replicas
-- Managed Redis 7+
-- Managed PostgreSQL 16/17
-- AWS Secrets Manager, Azure Key Vault, or GCP Secret Manager
-- OpenTelemetry Collector and monitoring backend
-
-## Minimum go-live gates
-1. OIDC/JWKS with dev-header disabled.
-2. Tenant isolation and PostgreSQL RLS negative tests.
-3. Managed secrets and workload identity.
-4. Worker retry, idempotency, cancellation and dead-letter tests.
-5. Backups/PITR and restore drill.
-6. Cloud sandbox tests and least privilege.
-7. CodeQL, Dependabot, secret scanning and vulnerability reporting.
-8. Rollback, on-call and incident runbook.
-
-## Run
 ```bash
-unzip peacloud-v0.16.0.zip
-cd peacloud-v0.16.0
-docker compose build --pull
-docker compose up -d
+cp .env.example .env
+docker compose up --build
 ```
 
-## Worker
-```bash
-python -m app.workers.worker
-```
+Compose starts Redis, API, workers and the Vite GUI. `PEACLOUD_DEV_MODE=true` is set for preview only.
 
-## Production warning
-Do not expose v0.16 publicly with development header authentication, in-memory queue state, wildcard CORS, embedded secrets, or without PostgreSQL/Redis and tenant negative tests.
+## Hardened single-host deployment
+
+1. Set `PEACLOUD_DEV_MODE=false` and a strong `PEACLOUD_JWT_SECRET`.
+2. Provide signed JWTs with `sub`, `role`, `tenant`, `exp` to clients.
+3. Run Redis with persistence enabled; point API and workers at the same `PEACLOUD_REDIS_URL`.
+4. Terminate TLS at a reverse proxy; restrict `/api/metrics` and `/api/audit` at the network edge in addition to role checks.
+5. Build the frontend for production: `cd frontend && npm ci && npm run build`, then serve `frontend/dist` with any static server proxying `/api` to the API.
+6. Run `PYTHONPATH=. pytest -q`, `npm run typecheck`, `npm run build`, and `docker compose config --quiet` in CI before release.
+
+## Known gaps before internet exposure
+
+- Audit is in-memory; durable, hash-chained audit export is pending.
+- Rate-limit counters are process-local; use shared Redis counters for multi-replica deployments.
+- No SSO/SAML, quotas or external secret manager integration yet.
+- No destructive cloud operations are enabled.
+
+Track these in [`docs/product/ROADMAP.md`](../product/ROADMAP.md).

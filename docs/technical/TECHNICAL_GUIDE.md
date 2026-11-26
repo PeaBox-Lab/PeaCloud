@@ -1,2 +1,37 @@
-# Technical Guide
-Backend: FastAPI. Frontend: React/Vite. Worker: `python -m app.workers.worker`. Run `PYTHONPATH=. pytest -q`. Real production should use Redis-backed queue coordination; current package includes an in-memory development implementation and compatible lifecycle semantics.
+# Technical Guide — v0.18.0
+
+## Components
+
+| Component | Technology | Entry point |
+|---|---|---|
+| API | FastAPI, Pydantic v2, Uvicorn | `uvicorn app.main:app` |
+| Queue | Redis sorted sets (or in-memory fallback) | `app/jobs.py` |
+| Worker | Python `ThreadPoolExecutor` | `python -m app.workers.worker` |
+| Frontend | React + Vite + TypeScript | `npm run dev` in `frontend/` |
+| Metrics | `prometheus-client` | `GET /api/metrics` |
+| Audit | Tenant-scoped append-oriented list | `GET /api/audit` |
+| Rate limit | Per-tenant sliding window | `app/ratelimit.py` |
+
+## Configuration
+
+All settings are environment-driven; see `.env.example`.
+
+- `PEACLOUD_DEV_MODE`: when `true`, explicit `X-Role`/`X-Tenant` headers are accepted. Never enable on a public endpoint.
+- `PEACLOUD_JWT_SECRET` / `PEACLOUD_JWT_ALGORITHM`: required in production mode.
+- `PEACLOUD_REDIS_URL`: shared queue between API and workers. In-memory fallback is single-process only.
+- `PEACLOUD_RATE_LIMIT_PER_MINUTE`: default 100.
+- `WORKER_COUNT`: worker thread pool size.
+
+## Queue semantics
+
+Jobs move through `queued → running → succeeded`, with transient failures returning to `queued` after an exponential backoff (`available_at`) and permanent failures reaching `dead_letter`. Priority is `high > normal > low`. Idempotency keys return the same active job. Cancellation is cooperative for running jobs.
+
+In Redis mode, ready jobs live in `ready:high`, `ready:normal`, `ready:low` sorted sets scored by `available_at`; a Lua script performs an atomic priority-ordered claim.
+
+## Local verification
+
+```bash
+PYTHONPATH=. pytest -q
+cd frontend && npm ci && npm run typecheck && npm run build
+docker compose config --quiet
+```

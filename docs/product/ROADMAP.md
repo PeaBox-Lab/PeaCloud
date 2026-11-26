@@ -1,0 +1,74 @@
+# PeaCloud Roadmap (canonical)
+
+This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.md` are historical drafts.
+
+## Product thesis
+
+PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
+
+## Phase 0 — Foundation (v0.18.0, weeks 1–4, in progress)
+
+**Goal:** safe to demo, safe to install, honest documentation.
+
+- [x] Explicit auth: dev headers are opt-in; production JWT with `sub`/`role`/`tenant`/`exp`.
+- [x] Permission matrix on every endpoint; no implicit `admin`.
+- [x] Tenant-scoped audit with `tenant` field.
+- [x] Queue: enforced `available_at` backoff, atomic Redis claim, working idempotency, correct metrics.
+- [x] Rate limiter returns JSON 429 and keys by tenant.
+- [x] GUI: token mode, retry button, worker status, auditor role, working metrics pane.
+- [x] Redis in Compose, `.env.example`, pinned frontend deps, lockfile, TypeScript config.
+- [x] CI runs frontend typecheck/build and validates Compose.
+- [x] Docs reconciled; one roadmap; stale guides marked historical.
+- [ ] Durable audit store with hash-chain export.
+- [ ] Recognition/restore of deleted Postgres/RLS scaffolding from `fd1cd9e^`.
+
+**Exit criteria:** fresh clone → `docker compose up --build` → select a role → enqueue a job → see retries/dead-letter → export tenant-scoped audit; all tests and builds green.
+
+## Phase 1 — Developer surface & extensibility (v0.19.0, weeks 5–10)
+
+- `pea` CLI, Python/TypeScript SDK, generated OpenAPI reference.
+- Plugin/handler SDK with `register_handlers()`, dry-run/simulation mode.
+- Starter handlers: JSON validate/diff, JWT decode, hash, UUID, cron parse, tag audit, idle check, cost estimate, log redaction.
+- Cron schedules and signed webhooks (safe actions first).
+- Thin AI slice: natural language → query or dry-run plan; read-only MCP preview.
+
+**Exit:** third-party plugin works without core changes; CLI/GUI parity for top 10 actions.
+
+## Phase 2 — Real multi-cloud inventory & policy (v0.20.0, weeks 11–18)
+
+- Read-only AWS/Azure/GCP/Kubernetes adapters; multi-account support; normalized resources, tags, relationships, drift snapshots.
+- `pea query` SQL interface; saved views; ownership maps.
+- Policy-as-code (OPA/Cedar or Cloud Custodian-compatible): untagged, public, idle, stale resources with proposed remediation.
+
+**Exit:** connect real read-only credentials, scan three clouds, produce an actionable waste/risk report; no writes without approval.
+
+## Phase 3 — Cost-aware operations (v0.21.0, weeks 19–28)
+
+- FOCUS 1.0 billing ingestion; allocation by tenant/team/tag/resource; unit costs.
+- Budgets, anomaly detection, rightsizing, Infracost-style CI estimates.
+- Job previews show estimated cost; actual cost recorded post-run; approval thresholds.
+
+**Exit:** costs reconcile with provider consoles; budget alert and CI cost gate; one published savings case study.
+
+## Phase 4 — Self-service platform (v0.22.0, weeks 29–40)
+
+- Workflow DAG with approvals, rollback and compensation.
+- Service catalog, templates, ephemeral preview environments.
+- Integrations: GitHub Actions, GitLab CI, Terraform/OpenTofu, Pulumi, Argo CD, Kubernetes.
+- Plan → approve → apply for all writes; quotas; SSO/SAML/SCIM; external audit export.
+
+**Exit:** developer self-services a preview environment in under 10 minutes with guardrails.
+
+## Phase 5 — AI-native & ecosystem (v1.0, weeks 41–52+)
+
+- Governed MCP server: read-only by default, allowlisted mutations, approval tokens.
+- Natural-language inventory/cost queries, runbook recommendations, RAG over org docs.
+- Plugin marketplace, hosted BYOC tier, MSP mode, HA, signed releases, SBOM, SOC2-ready controls.
+
+**Exit:** agent proposes a costed remediation job awaiting human approval; three design partners in production.
+
+## Anti-goals
+
+- Do not compete with CyberChef/DevToys on utility breadth; federate to them via plugins.
+- Do not replace Terraform or Kubernetes; orchestrate and observe them.
+- Do not claim production readiness or autonomous AI operations before the corresponding phase ships.

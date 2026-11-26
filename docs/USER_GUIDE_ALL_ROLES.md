@@ -1,19 +1,51 @@
-# PeaCloud v0.16.0 User Guide for All Roles
-## Customer / Viewer
-View dashboard and inventory. Viewer cannot create or cancel jobs. Cost views remain advisory.
+# PeaCloud v0.18 User Guide for All Roles
+
+## Authentication
+
+In developer preview, the GUI sends explicit `X-Role` and `X-Tenant` headers. In production, every request must carry `Authorization: Bearer <JWT>` with claims `sub`, `role`, `tenant` and `exp`. Missing or invalid credentials are rejected; there are no default roles or tenants.
+
+## Viewer / Customer
+
+- Can read the dashboard, inventory, job list and metrics.
+- Cannot enqueue, cancel, retry or run jobs; cannot read the audit trail.
+
 ## Operator / NOC
-Use Workers to submit discovery, inventory-refresh, or diagnostic tasks. Record the job ID. Jobs retry with exponential backoff and bounded attempts. Use idempotency keys when repeating a client request.
+
+- Can enqueue `discovery`, `inventory-refresh`, `diagnostic` and `test-fail` jobs with priority, metadata and idempotency keys.
+- Can cancel queued jobs and retry dead-lettered jobs.
+- Can view worker status. Uses the returned job ID for support tickets.
+
+## Auditor / Security / GRC
+
+- Can read jobs, metrics and the **tenant-filtered** audit trail.
+- Cannot enqueue or modify jobs. Audit entries include user, tenant, action, resource, details and IP.
+
 ## Admin / Tenant Admin
-Admin can manually process one job in the development GUI. In production, run dedicated worker processes. Review dead letters and repeated failures. Do not place secrets in job payloads.
+
+- Has all permissions, including `worker:control` (`POST /api/worker/run-one`) and tenant usage views.
+- Reviews dead letters and repeated failures. Never places secrets in job payloads.
+
 ## SRE / DevOps
-Run API and workers separately. Production worker command: `python -m app.workers.worker`. Configure Redis for multi-replica coordination. Monitor queued, running, succeeded, cancelled, and dead-letter states.
+
+- Runs API and workers as separate processes with Redis as the shared queue.
+- Monitors queued, running, succeeded, cancelled and dead-letter states and the Prometheus endpoint.
+- Workers drain in-flight jobs on shutdown (completion of this item is tracked in the canonical roadmap).
+
 ## Platform / Cloud Engineer
-Only safe discovery/refresh/diagnostic handlers are enabled. Destructive cloud handlers require provider operation IDs, idempotency, rollback and compensation design first.
-## Security / GRC
-Job reads and cancellation are tenant scoped. Viewer cannot enqueue. Raw tokens, passwords and cloud keys must never enter payloads or errors.
+
+- Only safe discovery/refresh/diagnostic handlers are enabled.
+- Destructive cloud handlers require provider operation IDs, idempotency, rollback and compensation design first.
+
 ## Developer / Contributor
-Add handlers to `app/workers/worker.py`; handlers must be idempotent and return JSON-safe output. Tests must cover success, retry, dead letter, cancellation and tenant denial.
+
+- Adds handlers through the plugin SDK (Phase 1); handlers must be idempotent and return JSON-safe output.
+- Tests must cover success, retry, dead-letter, cancellation and tenant denial.
+
 ## Support / Customer Success
-Collect job ID, kind, state, attempts, tenant, version and sanitized last error. Never ask for queue credentials.
+
+- Collects job ID, kind, state, attempts, tenant, version and sanitized last error.
+- Never asks for queue credentials or JWT secrets.
+
 ## Maintainer / Release Manager
-Require worker tests, updated docs/user stories, CI and security scans before release.
+
+- Requires backend tests, frontend typecheck/build, Compose validation, updated docs and security review before release.

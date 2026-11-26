@@ -1,17 +1,32 @@
-from fastapi import FastAPI, Header, HTTPException, Request
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+
+from app.auth import Principal, require_permission
 from app.jobs import queue
 from app.observability import setup_logging, get_metrics, get_audit_log, log_event
 from app.ratelimit import rate_limit_middleware
-from typing import Optional
 
-app = FastAPI(title='PeaCloud', version='0.17.0')
+VERSION = '0.18.0'
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    setup_logging()
+    yield
+
+
+app = FastAPI(title='PeaCloud', version=VERSION, lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=['http://localhost:5173'], allow_methods=['*'], allow_headers=['*'])
+
 
 @app.middleware("http")
 async def rate_limit_middleware_wrapper(request: Request, call_next):
     return await rate_limit_middleware(request, call_next)
+
 
 RES = [
     {'id': 'vm-01', 'name': 'payments-api', 'provider': 'AWS', 'type': 'Virtual machine', 'region': 'ap-south-1', 'state': 'running', 'tenant': 'demo'},
@@ -20,99 +35,113 @@ RES = [
     {'id': 'obj-01', 'name': 'pea-artifacts', 'provider': 'AWS', 'type': 'Object storage', 'region': 'ap-south-1', 'state': 'available', 'tenant': 'demo'}
 ]
 
-def ctx(role: Optional[str], tenant: Optional[str]):
-    return (role or 'operator', tenant or 'demo')
 
 @app.get('/api/health')
 def health():
-    return {'status': 'ok', 'version': '0.17.0'}
+    return {'status': 'ok', 'version': VERSION}
+
 
 @app.get('/api/metrics')
-def metrics():
-    return Response(content=get_metrics(), media_type="text/plain")
+def metrics(principal: Principal = Depends(require_permission('metrics:read'))):
+    return Response(content=get_metrics(), media_type='text/plain')
+
 
 @app.get('/api/audit')
-def audit(x_role: Optional[str] = Header(default='admin'), x_tenant: Optional[str] = Header(default='demo')):
-    role, tenant = ctx(x_role, x_tenant)
-    if role not in {'admin', 'auditor'}:
-        raise HTTPException(403, 'Admin or auditor role required')
-    return get_audit_log()
+def audit(principal: Principal = Depends(require_permission('audit:read'))):
+    return get_audit_log(principal.tenant)
+
 
 @app.get('/api/resources')
-def resources(x_tenant: Optional[str] = Header(default='demo')):
-    return [x for x in RES if x['tenant'] == x_tenant]
+def resources(principal: Principal = Depends(require_permission('resources:read'))):
+    return [x for x in RES if x['tenant'] == principal.tenant]
+
 
 @app.get('/api/jobs')
-def jobs(x_tenant: Optional[str] = Header(default='demo')):
-    return queue.list(x_tenant)
+def jobs(principal: Principal = Depends(require_permission('job:read'))):
+    return queue.list(principal.tenant)
+
 
 @app.post('/api/jobs/{kind}')
-def enqueue(kind: str, max_attempts: int = 3, idempotency_key: Optional[str] = None,
-            x_role: Optional[str] = Header(default='operator'),
-            x_tenant: Optional[str] = Header(default='demo'),
-            priority: str = 'normal', metadata: Optional[dict] = None,
-            request: Request = None):
-    role, tenant = ctx(x_role, x_tenant)
-    if role == 'viewer':
-        raise HTTPException(403, 'Operator role required')
+def enqueue(kind: str, request: Request,
+            principal: Principal = Depends(require_permission('job:create')),
+            max_attempts: int = 3, idempotency_key: Optional[str] = None,
+            priority: str = 'normal', metadata: Optional[dict] = None):
     if max_attempts < 1 or max_attempts > 10:
         raise HTTPException(400, 'max_attempts must be 1..10')
     if kind not in {'discovery', 'inventory-refresh', 'diagnostic', 'test-fail'}:
         raise HTTPException(400, 'Unsupported job type')
-    j = queue.enqueue(kind, {'tenant': tenant}, max_attempts, idempotency_key, priority, metadata)
-    log_event(user=x_role, action='job_enqueue', resource=j['id'], details={'kind': kind, 'tenant': tenant, 'priority': priority}, request=request)
+    j = queue.enqueue(kind, {'tenant': principal.tenant}, max_attempts, idempotency_key, priority, metadata)
+    log_event(
+        user=principal.subject,
+        action='job_enqueue',
+        resource=j['id'],
+        details={'kind': kind, 'tenant': principal.tenant, 'priority': priority},
+        tenant=principal.tenant,
+        request=request,
+    )
     return j
+
 
 @app.get('/api/jobs/{jid}')
-def job(jid: str, x_tenant: Optional[str] = Header(default='demo')):
+def job(jid: str, principal: Principal = Depends(require_permission('job:read'))):
     j = queue.get(jid)
     if not j:
         raise HTTPException(404, 'Job not found')
-    if j['payload']['tenant'] != x_tenant:
+    if j['payload']['tenant'] != principal.tenant:
         raise HTTPException(403, 'Cross-tenant access denied')
     return j
+
 
 @app.post('/api/jobs/{jid}/cancel')
-def cancel(jid: str, x_role: Optional[str] = Header(default='operator'),
-           x_tenant: Optional[str] = Header(default='demo'),
-           request: Request = None):
+def cancel(jid: str, request: Request,
+           principal: Principal = Depends(require_permission('job:cancel'))):
     j = queue.get(jid)
     if not j:
         raise HTTPException(404, 'Job not found')
-    if x_role == 'viewer':
-        raise HTTPException(403, 'Operator role required')
-    if j['payload']['tenant'] != x_tenant:
+    if j['payload']['tenant'] != principal.tenant:
         raise HTTPException(403, 'Cross-tenant access denied')
     j = queue.cancel(jid)
-    log_event(user=x_role, action='job_cancel', resource=jid, details={'tenant': x_tenant}, request=request)
+    log_event(
+        user=principal.subject,
+        action='job_cancel',
+        resource=jid,
+        details={'tenant': principal.tenant},
+        tenant=principal.tenant,
+        request=request,
+    )
     return j
 
+
 @app.post('/api/jobs/{jid}/retry')
-def retry(jid: str, x_role: Optional[str] = Header(default='operator'),
-          x_tenant: Optional[str] = Header(default='demo'),
-          request: Request = None):
+def retry(jid: str, request: Request,
+          principal: Principal = Depends(require_permission('job:retry'))):
     j = queue.get(jid)
     if not j:
         raise HTTPException(404, 'Job not found')
-    if x_role == 'viewer':
-        raise HTTPException(403, 'Operator role required')
-    if j['payload']['tenant'] != x_tenant:
+    if j['payload']['tenant'] != principal.tenant:
         raise HTTPException(403, 'Cross-tenant access denied')
     try:
         j = queue.retry(jid)
     except ValueError:
         raise HTTPException(400, 'Job not in dead_letter state')
-    log_event(user=x_role, action='job_retry', resource=jid, details={'tenant': x_tenant}, request=request)
+    log_event(
+        user=principal.subject,
+        action='job_retry',
+        resource=jid,
+        details={'tenant': principal.tenant},
+        tenant=principal.tenant,
+        request=request,
+    )
     return j
 
+
 @app.post('/api/worker/run-one')
-def run_one(x_role: Optional[str] = Header(default='admin')):
-    if x_role != 'admin':
-        raise HTTPException(403, 'Admin role required')
+def run_one(principal: Principal = Depends(require_permission('worker:control'))):
     from app.workers.worker import process_one
     return process_one() or {'status': 'idle'}
 
+
 @app.get('/api/worker/status')
-def worker_status():
+def worker_status(principal: Principal = Depends(require_permission('worker:status'))):
     from app.workers.worker import get_status
     return get_status()

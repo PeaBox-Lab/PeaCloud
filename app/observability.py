@@ -17,13 +17,17 @@ audit_log: List[Dict[str, Any]] = []
 def get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
-def log_event(user: Optional[str], action: str, resource: str, details: Dict[str, Any], request: Optional[Request] = None) -> None:
+def log_event(user: Optional[str], action: str, resource: str, details: Dict[str, Any], tenant: Optional[str] = None, request: Optional[Request] = None) -> None:
+    # Accept the old positional call shape where request was the 5th argument.
+    if isinstance(tenant, Request) and (request is None or isinstance(request, str)):
+        request, tenant = tenant, request if isinstance(request, str) else None
     entry = {
         'timestamp': time.time(),
         'user': user or 'anonymous',
         'action': action,
         'resource': resource,
         'details': details,
+        'tenant': tenant,
         'ip': get_client_ip(request) if request else None
     }
     audit_log.append(entry)
@@ -32,8 +36,10 @@ def log_event(user: Optional[str], action: str, resource: str, details: Dict[str
 def get_metrics() -> bytes:
     return generate_latest()
 
-def get_audit_log() -> List[Dict[str, Any]]:
-    return audit_log
+def get_audit_log(tenant: Optional[str] = None) -> List[Dict[str, Any]]:
+    if tenant is None:
+        return audit_log
+    return [entry for entry in audit_log if entry.get('tenant') == tenant]
 
 def setup_logging():
     logger.remove()
