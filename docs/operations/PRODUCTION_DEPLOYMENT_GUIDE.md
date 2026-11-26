@@ -1,4 +1,4 @@
-# Deployment Guide — v0.18.0
+# Deployment Guide — v0.19.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 

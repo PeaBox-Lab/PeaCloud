@@ -1,6 +1,17 @@
 # Changelog
 
-## v0.18.0 — Phase 0: Foundation (in progress)
+## v0.19.0 — Phase 1: Developer surface (in progress)
+
+- Added `app/handlers` registry, plugin loader (`PEACLOUD_PLUGINS_DIR`) and dry-run mode (`PEACLOUD_DRY_RUN` or per-job metadata).
+- Added 10 offline safe handlers: `json_validate`, `json_diff`, `jwt_decode`, `hash`, `uuid`, `cron_parse`, `tag_audit`, `log_redact`, `cost_estimate`, `idle_check`.
+- Worker now dispatches via the registry; unknown kinds fail the job instead of crashing a worker.
+- Added `GET /api/handlers`; enqueue validates against the registry and merges JSON metadata into the job payload.
+- Added `pea` CLI and `PeaCloudClient` Python SDK with explicit auth and JSON/table output.
+- GUI handler dropdown is now driven by the live registry.
+- Added generated OpenAPI schema (`docs/api/openapi.json`) and export script.
+- Fixed rate-limit test isolation; 140 backend tests now pass.
+
+## v0.18.0 — Phase 0: Foundation
 
 - Replaced spoofable default-header authorization with explicit dev headers or signed JWTs and a server-side permission matrix.
 - Tenant-scoped audit trail with durable-friendly schema and hash-chain ready structure.

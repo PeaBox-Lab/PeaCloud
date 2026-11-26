@@ -1,0 +1,156 @@
+"""Synchronous Python client for the PeaCloud HTTP API.
+
+Authentication is explicit: either a bearer ``token`` (production) or *both*
+``role`` and ``tenant`` (dev mode).  No credentials are ever invented.
+"""
+
+import json
+from typing import Any, Dict, List, Optional, Union
+
+import httpx
+
+DEFAULT_BASE_URL = 'http://localhost:8000'
+
+
+class PeaCloudError(Exception):
+    """Raised when the PeaCloud API returns an error response."""
+
+    def __init__(self, status_code: int, detail: Any) -> None:
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(f'PeaCloud API error {status_code}: {detail}')
+
+
+class PeaCloudClient:
+    """Small wrapper around :class:`httpx.Client` for the PeaCloud API.
+
+    ``client`` may be supplied to customise transport or pooling (tests can
+    pass an ``httpx.Client`` using ``httpx.MockTransport``).  Authentication
+    headers are applied to every request by this wrapper, regardless of the
+    headers configured on an injected client.
+    """
+
+    def __init__(
+        self,
+        base_url: str = DEFAULT_BASE_URL,
+        token: Optional[str] = None,
+        role: Optional[str] = None,
+        tenant: Optional[str] = None,
+        client: Optional[httpx.Client] = None,
+    ) -> None:
+        self.base_url = base_url.rstrip('/')
+        self.headers: Dict[str, str] = {'Accept': 'application/json'}
+        if token:
+            self.headers['Authorization'] = f'Bearer {token}'
+        elif role and tenant:
+            self.headers['X-Role'] = role
+            self.headers['X-Tenant'] = tenant
+        self._client = client if client is not None else httpx.Client(timeout=10.0)
+
+    # ------------------------------------------------------------------
+    # Plumbing
+    # ------------------------------------------------------------------
+    @property
+    def client(self) -> httpx.Client:
+        return self._client
+
+    def close(self) -> None:
+        """Close the underlying HTTP client."""
+        self._client.close()
+
+    def __enter__(self) -> 'PeaCloudClient':
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
+    def _url(self, path: str) -> str:
+        return f'{self.base_url}/api/{path.lstrip("/")}'
+
+    @staticmethod
+    def _error_detail(response: httpx.Response) -> Any:
+        try:
+            payload = response.json()
+        except ValueError:
+            return response.text
+        if isinstance(payload, dict) and 'detail' in payload:
+            return payload['detail']
+        return payload
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        raw: bool = False,
+    ) -> Any:
+        response = self._client.request(
+            method, self._url(path), headers=self.headers, params=params
+        )
+        if response.status_code >= 400:
+            raise PeaCloudError(response.status_code, self._error_detail(response))
+        if raw:
+            return response.text
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError:
+            return response.text
+
+    # ------------------------------------------------------------------
+    # API surface
+    # ------------------------------------------------------------------
+    def health(self) -> Dict[str, Any]:
+        return self._request('GET', 'health')
+
+    def resources(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'resources')
+
+    def handlers(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'handlers')
+
+    def jobs(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'jobs')
+
+    def job(self, job_id: str) -> Dict[str, Any]:
+        return self._request('GET', f'jobs/{job_id}')
+
+    def enqueue(
+        self,
+        kind: str,
+        max_attempts: int = 3,
+        idempotency_key: Optional[str] = None,
+        priority: str = 'normal',
+        metadata: Optional[Union[Dict[str, Any], List[Any], str]] = None,
+    ) -> Dict[str, Any]:
+        params: Dict[str, Any] = {
+            'max_attempts': max_attempts,
+            'priority': priority,
+        }
+        if idempotency_key is not None:
+            params['idempotency_key'] = idempotency_key
+        if metadata is not None:
+            params['metadata'] = (
+                json.dumps(metadata) if isinstance(metadata, (dict, list)) else metadata
+            )
+        return self._request('POST', f'jobs/{kind}', params=params)
+
+    def cancel(self, job_id: str) -> Dict[str, Any]:
+        return self._request('POST', f'jobs/{job_id}/cancel')
+
+    def retry(self, job_id: str) -> Dict[str, Any]:
+        return self._request('POST', f'jobs/{job_id}/retry')
+
+    def worker_status(self) -> Dict[str, Any]:
+        return self._request('GET', 'worker/status')
+
+    def run_one(self) -> Dict[str, Any]:
+        return self._request('POST', 'worker/run-one')
+
+    def metrics(self) -> str:
+        """Return the raw Prometheus text exposition (not parsed JSON)."""
+        return self._request('GET', 'metrics', raw=True)
+
+    def audit(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'audit')

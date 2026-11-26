@@ -1,4 +1,4 @@
-# Security Model — v0.18.0
+# Security Model — v0.19.0
 
 ## Trust boundaries
 

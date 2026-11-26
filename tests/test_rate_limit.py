@@ -2,17 +2,26 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-# Set rate limit to 5 requests per minute for testing
-os.environ['PEACLOUD_RATE_LIMIT_PER_MINUTE'] = '5'
-os.environ['RATE_LIMIT_PER_MINUTE'] = '5'
-
+import pytest
 from fastapi.testclient import TestClient
+
+import app.ratelimit as ratelimit
 from app.main import app
 
 c = TestClient(app)
 
 
-def test_rate_limit(dev_headers):
+@pytest.fixture
+def low_limit(monkeypatch):
+    """Scope the 5-request limit to a single test and reset shared buckets."""
+    monkeypatch.setenv('PEACLOUD_RATE_LIMIT_PER_MINUTE', '5')
+    monkeypatch.setenv('RATE_LIMIT_PER_MINUTE', '5')
+    ratelimit.rate_limit_buckets.clear()
+    yield
+    ratelimit.rate_limit_buckets.clear()
+
+
+def test_rate_limit(low_limit, dev_headers):
     tenant = "test-rate-limit"
     headers = dev_headers(tenant=tenant)
     # Make 5 requests - should succeed
@@ -26,7 +35,7 @@ def test_rate_limit(dev_headers):
     assert resp.json() == {'detail': 'Rate limit exceeded'}
 
 
-def test_rate_limit_separate_tenants(dev_headers):
+def test_rate_limit_separate_tenants(low_limit, dev_headers):
     """Ensure rate limits are per-tenant."""
     tenant_a = "tenant-a"
     tenant_b = "tenant-b"

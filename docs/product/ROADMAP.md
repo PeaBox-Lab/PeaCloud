@@ -24,13 +24,16 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit criteria:** fresh clone → `docker compose up --build` → select a role → enqueue a job → see retries/dead-letter → export tenant-scoped audit; all tests and builds green.
 
-## Phase 1 — Developer surface & extensibility (v0.19.0, weeks 5–10)
+## Phase 1 — Developer surface & extensibility (v0.19.0, weeks 5–10, in progress)
 
-- `pea` CLI, Python/TypeScript SDK, generated OpenAPI reference.
-- Plugin/handler SDK with `register_handlers()`, dry-run/simulation mode.
-- Starter handlers: JSON validate/diff, JWT decode, hash, UUID, cron parse, tag audit, idle check, cost estimate, log redaction.
-- Cron schedules and signed webhooks (safe actions first).
-- Thin AI slice: natural language → query or dry-run plan; read-only MCP preview.
+- [x] `pea` CLI (11 commands) and Python SDK; generated OpenAPI schema and reference.
+- [x] Plugin/handler SDK with `register_handlers()`, explicit loader and dry-run/simulation mode.
+- [x] 10 starter handlers: JSON validate/diff, JWT decode, hash, UUID, cron parse, tag audit, idle check, cost estimate, log redaction.
+- [x] Registry wired into the HTTP API (`GET /api/handlers`), CLI and GUI dropdown.
+- [x] Handler metadata parsed into job payload so arguments reach the handler.
+- [ ] TypeScript SDK.
+- [ ] Cron schedules and signed webhooks (safe actions first).
+- [ ] Thin AI slice: natural language → query or dry-run plan; read-only MCP preview.
 
 **Exit:** third-party plugin works without core changes; CLI/GUI parity for top 10 actions.
 

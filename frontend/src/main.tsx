@@ -72,6 +72,7 @@ function App() {
   const [token, setToken] = useState(store.get('token', ''));
   const [resources, setResources] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
+  const [handlers, setHandlers] = useState<any[]>([]);
   const [status, setStatus] = useState<any>(null);
   const [metrics, setMetrics] = useState('');
   const [audit, setAudit] = useState<any[]>([]);
@@ -83,11 +84,15 @@ function App() {
 
   async function loadCore() {
     try {
-      const tasks: Promise<any>[] = [api('/api/resources'), api('/api/jobs')];
-      if (can('worker:status')) tasks.push(api('/api/worker/status'));
-      const [res, jobList, workerStatus] = await Promise.all(tasks);
+      const [res, jobList, handlerList, workerStatus] = await Promise.all([
+        api('/api/resources'),
+        api('/api/jobs'),
+        api('/api/handlers'),
+        can('worker:status') ? api('/api/worker/status') : Promise.resolve(null)
+      ]);
       setResources(res || []);
       setJobs(jobList || []);
+      setHandlers(handlerList || []);
       setStatus(workerStatus || null);
       setError('');
     } catch (e: any) { notify(e.message, true); }
@@ -135,7 +140,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.18.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.19.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -225,10 +230,12 @@ function App() {
             {can('job:create') && (
               <div className="enqueue">
                 <h3>Enqueue job</h3>
+                <p className="hint">{handlers.length} registered handler{handlers.length === 1 ? '' : 's'} available from the plugin registry.</p>
                 <div className="enqueue-row">
                   <select id="kind" aria-label="Job kind">
-                    <option>diagnostic</option><option>inventory-refresh</option>
-                    <option>discovery</option><option>test-fail</option>
+                    {handlers.length
+                      ? handlers.map((handler) => <option key={handler.name} value={handler.name}>{handler.name}</option>)
+                      : <option>diagnostic</option>}
                   </select>
                   <select id="priority" aria-label="Priority">
                     <option>normal</option><option>high</option><option>low</option>
@@ -287,7 +294,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.18.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.19.0</b></p>
           </section>
         )}
       </main>

@@ -1,3 +1,4 @@
+import json
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -6,11 +7,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from app.auth import Principal, require_permission
+from app.handlers import get_handler, list_handlers
+from app.handlers.builtin import register_builtin_handlers
 from app.jobs import queue
 from app.observability import setup_logging, get_metrics, get_audit_log, log_event
+from app.plugins import load_plugins_from_env
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.18.0'
+VERSION = '0.19.0'
+
+# The API process needs the same handler catalog as the worker process. These
+# calls are idempotent and safe at import time (TestClient does not always run
+# lifespan handlers), so /api/handlers and enqueue validation stay accurate.
+register_builtin_handlers()
+PLUGIN_REPORT = load_plugins_from_env()
 
 
 @asynccontextmanager
@@ -56,6 +66,30 @@ def resources(principal: Principal = Depends(require_permission('resources:read'
     return [x for x in RES if x['tenant'] == principal.tenant]
 
 
+@app.get('/api/handlers')
+def handlers(principal: Principal = Depends(require_permission('job:read'))):
+    return list_handlers()
+
+
+def _parse_metadata(raw: Optional[str]) -> dict:
+    """Parse the JSON metadata query param into a dict.
+
+    FastAPI does not decode a JSON object from a single query value here, so we
+    parse it explicitly. Metadata doubles as handler input: it is stored on the
+    job metadata (for flags like ``dry_run``) and merged into the job payload
+    (where the handler reads its arguments).
+    """
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(400, 'metadata must be a JSON object')
+    if not isinstance(value, dict):
+        raise HTTPException(400, 'metadata must be a JSON object')
+    return value
+
+
 @app.get('/api/jobs')
 def jobs(principal: Principal = Depends(require_permission('job:read'))):
     return queue.list(principal.tenant)
@@ -65,12 +99,14 @@ def jobs(principal: Principal = Depends(require_permission('job:read'))):
 def enqueue(kind: str, request: Request,
             principal: Principal = Depends(require_permission('job:create')),
             max_attempts: int = 3, idempotency_key: Optional[str] = None,
-            priority: str = 'normal', metadata: Optional[dict] = None):
+            priority: str = 'normal', metadata: Optional[str] = None):
     if max_attempts < 1 or max_attempts > 10:
         raise HTTPException(400, 'max_attempts must be 1..10')
-    if kind not in {'discovery', 'inventory-refresh', 'diagnostic', 'test-fail'}:
+    if get_handler(kind) is None:
         raise HTTPException(400, 'Unsupported job type')
-    j = queue.enqueue(kind, {'tenant': principal.tenant}, max_attempts, idempotency_key, priority, metadata)
+    parsed_metadata = _parse_metadata(metadata)
+    payload = {'tenant': principal.tenant, **parsed_metadata}
+    j = queue.enqueue(kind, payload, max_attempts, idempotency_key, priority, parsed_metadata)
     log_event(
         user=principal.subject,
         action='job_enqueue',

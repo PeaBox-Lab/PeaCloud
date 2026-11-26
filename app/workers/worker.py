@@ -14,13 +14,16 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict
 from app.jobs import queue
 from app.observability import log_event
+from app.handlers import execute, get_handler, list_handlers, registry
+from app.handlers.builtin import register_builtin_handlers
+from app.plugins import load_plugins_from_env
 
-HANDLERS = {
-    'discovery': lambda p: {'message': 'Discovery complete'},
-    'inventory-refresh': lambda p: {'message': 'Inventory refreshed'},
-    'diagnostic': lambda p: {'message': 'Diagnostics complete'},
-    'test-fail': lambda p: (_ for _ in ()).throw(RuntimeError('Synthetic failure')),
-}
+register_builtin_handlers()
+load_plugins_from_env()
+
+# Backwards-compatible snapshot for callers that import HANDLERS directly.
+# The registry in app.handlers is the source of truth used by process_one().
+HANDLERS = {name: handler.func for name, handler in registry.items()}
 
 def get_client_ip(request: Any = None):
     return "unknown"
@@ -39,7 +42,13 @@ def process_one():
         if j['cancel_requested']:
             return queue.complete(j['id'], None)
         log_event(user='worker', action='job_start', resource=j['id'], details={'kind': j['kind'], 'priority': j['priority'], 'metadata': j['metadata']})
-        result = HANDLERS[j['kind']](j['payload'])
+        kind = j['kind']
+        if get_handler(kind) is None:
+            return queue.fail(j['id'], ValueError(f'Unknown job kind: {kind}'))
+
+        metadata = j.get('metadata') or {}
+        dry_run = bool(metadata.get('dry_run')) or os.getenv('PEACLOUD_DRY_RUN', '').lower() in {'1', 'true', 'yes', 'on'}
+        result = execute(kind, j['payload'], dry_run=dry_run)
         return queue.complete(j['id'], result)
     except Exception as e:
         return queue.fail(j['id'], e)
