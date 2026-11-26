@@ -110,6 +110,14 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | POST | `/api/views` | `job:create` | Save a view from `{name, filters, description}` |
 | GET | `/api/views/{name}/run` | `resources:read` | Run a saved view as a read-only inventory filter |
 | DELETE | `/api/views/{name}` | `job:create` | Delete a saved view |
+| GET | `/api/drift-rules` | `resources:read` | Tenant-scoped drift rule registry |
+| POST | `/api/drift/check` | `resources:read` | Run rules over the latest two snapshots; read-only findings |
+| GET | `/api/policy-bundles` | `resources:read` | Tenant-scoped declarative policy bundles |
+| POST | `/api/policy-bundles` | `job:create` | Validate and register a JSON bundle spec |
+| GET | `/api/policy-bundles/{name}` | `resources:read` | One bundle spec with checksum and trust metadata |
+| POST | `/api/policy-bundles/{name}/evaluate` | `resources:read` | Evaluate a bundle offline against tenant inventory |
+| GET | `/api/policy-bundles/{name}/export` | `resources:read` | Export a bundle as `peacloud-policy-bundle-v1` |
+| DELETE | `/api/policy-bundles/{name}` | `job:create` | Delete a tenant bundle |
 
 ### Enqueue parameters
 
@@ -201,9 +209,18 @@ Everything here is explicit, local and read-only. No provider polling or continu
 
 CLI equivalents: `snapshot-create`, `snapshots`, `snapshot-latest`, `snapshot ID`, `snapshot-diff --from ID --to ID`, `diff-latest`, `ownership`, `ownership-costs`, `views`, `view-save NAME --filters JSON [--description TEXT]`, `view-run NAME` and `view-delete NAME` (see below). SDK methods: `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view` and `delete_view`.
 
+### Drift checks and policy bundles (Phase 8 core preview)
+
+Explicit, deterministic and read-only throughout. Checks are invoked by the caller; rules and bundles never write findings, queue jobs, call providers or execute proposed actions. There is no background scheduler and no OPA/Cedar-compatible engine.
+
+1. **Snapshot → drift check flow:** take a point-in-time copy with `POST /api/snapshots` (repeat to create a second point in time), then call `POST /api/drift/check`. The check diffs the tenant's two most recent local snapshots, applies the tenant-scoped rules and returns findings plus severity counts. No finding store or job queue is involved. `GET /api/drift-rules` lists the registry, including built-ins `unexpected-resource-added` (high), `resource-removed` (high), `state-changed` (high), `owner-removed` (medium) and `region-changed` (medium). Rule conditions use `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed`, with optional `provider`/`from`/`to` filters. Custom rules load from `PEACLOUD_DRIFT_RULES` (JSON list) or via explicit registration.
+2. **Bundle validation and evaluation:** `GET /api/policy-bundles` lists tenant bundles and `GET /api/policy-bundles/{name}` reads one spec. `POST /api/policy-bundles` takes a declarative JSON spec (`name`, `version`, `description`, `author`, conditions and community trust metadata); validation enforces allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`) and computes a SHA-256 checksum. Built-ins are `baseline-v1` and `cost-hygiene-v1`. `POST /api/policy-bundles/{name}/evaluate` evaluates the bundle entirely against the caller's tenant inventory and returns read-only findings; `GET /api/policy-bundles/{name}/export` emits `format: peacloud-policy-bundle-v1`; `DELETE /api/policy-bundles/{name}` removes a tenant bundle (`job:create`). No global policy rule registration, OPA/Cedar execution or finding-store writes.
+
+CLI equivalents: `drift-rules`, `drift-check`, `policy-bundles`, `policy-bundle NAME`, `bundle-evaluate NAME`, `bundle-export NAME`, `bundle-register [--spec JSON]` and `bundle-delete NAME`. SDK methods: `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle` and `delete_policy_bundle`.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–7); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view` and `delete_view`:
+Everything above is available through the `pea` CLI (Phases 1–8); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle` and `delete_policy_bundle`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -260,6 +277,14 @@ python -m pea --role operator --tenant demo views
 python -m pea --role operator --tenant demo view-save prod-ownership --filters '{"provider":"aws","state":"running"}' --description "Running AWS resources"
 python -m pea --role operator --tenant demo view-run prod-ownership
 python -m pea --role operator --tenant demo view-delete prod-ownership
+python -m pea --role operator --tenant demo drift-rules
+python -m pea --role operator --tenant demo drift-check
+python -m pea --role operator --tenant demo policy-bundles
+python -m pea --role operator --tenant demo policy-bundle baseline-v1
+python -m pea --role operator --tenant demo bundle-evaluate baseline-v1
+python -m pea --role operator --tenant demo bundle-export baseline-v1
+python -m pea --role operator --tenant demo bundle-register --spec "$(cat bundle.json)"
+python -m pea --role operator --tenant demo bundle-delete my-bundle
 python -m pea --json metrics
 ```
 

@@ -128,6 +128,26 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** criteria remain open — snapshots, diffs, ownership maps and views are explicit, local and read-only, with no automatic drift monitoring, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
 
+## Phase 8 — Drift checks and declarative policy bundles (v0.26.0, core shipped)
+
+**Goal:** explicit, deterministic and read-only drift-rule checks and policy bundle evaluation over existing local snapshots and inventory; no automatic monitoring, external engines or provider writes.
+
+- [x] Tenant-scoped drift rule registry (`app/drift_rules.py`) with built-ins `unexpected-resource-added`, `resource-removed`, `state-changed` (high), `owner-removed` and `region-changed` (medium), condition kinds `resource_added`/`resource_removed`/`state_changed`/`field_changed`/`tag_removed` with optional `provider`/`from`/`to` filters, and manual `run_drift_check` over the latest two snapshots returning findings and severity counts. No finding store, job queue or provider calls; proposed actions are never executed.
+- [x] Validated declarative JSON policy bundles (`app/policy_bundles.py`) with `name`, `version`, `description`, `author`, a SHA-256 checksum, community trust metadata, allowlisted fields/operators and built-ins `baseline-v1` and `cost-hygiene-v1`.
+- [x] Offline bundle evaluation against tenant inventory and `peacloud-policy-bundle-v1` export; read-only findings with no global rule registration, OPA/Cedar execution or finding-store write.
+- [x] API endpoints, SDK methods, CLI commands, `PEACLOUD_DRIFT_RULES` config, a frontend Policy page and refreshed docs for Phase 8.
+- [ ] Automatic scheduled drift monitoring with alerting.
+- [ ] External OPA/Cedar-compatible engines.
+- [ ] Bundle signing and trust tiers.
+- [ ] Real provider adapters.
+- [ ] SSO/SAML/SCIM.
+- [ ] High availability (HA).
+- [ ] Signed releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Exit:** criteria remain open — checks and bundles are explicit, deterministic and read-only, with no automatic monitoring, OPA/Cedar-compatible execution, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
+
 ## Anti-goals
 
 - Do not compete with CyberChef/DevToys on utility breadth; federate to them via plugins.

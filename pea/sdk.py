@@ -379,3 +379,27 @@ class PeaCloudClient:
 
     def delete_view(self, name: str) -> Dict[str, Any]:
         return self._request('DELETE', f'views/{name}')
+
+    def drift_rules(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'drift-rules')
+
+    def run_drift_check(self) -> Dict[str, Any]:
+        return self._request('POST', 'drift/check', json_body={})
+
+    def policy_bundles(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'policy-bundles')
+
+    def register_policy_bundle(self, spec: Dict[str, Any]) -> Dict[str, Any]:
+        return self._request('POST', 'policy-bundles', json_body=spec)
+
+    def policy_bundle(self, name: str) -> Dict[str, Any]:
+        return self._request('GET', f'policy-bundles/{name}')
+
+    def evaluate_policy_bundle(self, name: str) -> Dict[str, Any]:
+        return self._request('POST', f'policy-bundles/{name}/evaluate', json_body={})
+
+    def export_policy_bundle(self, name: str) -> Dict[str, Any]:
+        return self._request('GET', f'policy-bundles/{name}/export')
+
+    def delete_policy_bundle(self, name: str) -> Dict[str, Any]:
+        return self._request('DELETE', f'policy-bundles/{name}')

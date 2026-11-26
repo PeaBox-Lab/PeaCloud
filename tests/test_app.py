@@ -9,7 +9,7 @@ c = TestClient(app)
 
 
 def test_health(): 
-    assert c.get('/api/health').json()['version'] == '0.25.0'
+    assert c.get('/api/health').json()['version'] == '0.26.0'
 
 def test_viewer_denied(dev_headers): 
     assert c.post('/api/jobs/diagnostic', headers=dev_headers('viewer')).status_code == 403

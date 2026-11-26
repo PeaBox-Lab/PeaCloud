@@ -4,7 +4,7 @@ import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
   ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles,
-  Boxes, Download, Bot, Layers, Users, GitCompareArrows
+  Boxes, Download, Bot, Layers, Users, GitCompareArrows, BookOpen
 } from 'lucide-react';
 import './style.css';
 
@@ -71,6 +71,7 @@ const NAV = [
   ['Agent', Bot, 'resources:read'],
   ['Apply', ShieldCheck, 'job:create'],
   ['Drift', Layers, 'resources:read'],
+  ['Policy', BookOpen, 'resources:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
@@ -151,6 +152,11 @@ function App() {
   const [viewName, setViewName] = useState('aws');
   const [viewFilters, setViewFilters] = useState('{"provider":"AWS"}');
   const [viewResult, setViewResult] = useState<any>(null);
+  const [driftRuleList, setDriftRuleList] = useState<any[]>([]);
+  const [driftCheckResult, setDriftCheckResult] = useState<any>(null);
+  const [bundleList, setBundleList] = useState<any[]>([]);
+  const [bundleDetail, setBundleDetail] = useState<any>(null);
+  const [bundleResult, setBundleResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -589,6 +595,41 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadPolicy() {
+    try {
+      const [rules, bundles] = await Promise.all([
+        api('/api/drift-rules'),
+        api('/api/policy-bundles')
+      ]);
+      setDriftRuleList(rules || []);
+      setBundleList(bundles || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function checkDrift() {
+    try {
+      setDriftCheckResult(await api('/api/drift/check', { method: 'POST', body: '{}' }));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function evaluateBundle(name: string) {
+    try {
+      setBundleResult(await api(`/api/policy-bundles/${encodeURIComponent(name)}/evaluate`, {
+        method: 'POST', body: '{}'
+      }));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function exportBundle(name: string) {
+    try {
+      setBundleDetail(await api(`/api/policy-bundles/${encodeURIComponent(name)}/export`));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -621,7 +662,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.25.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.26.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1115,6 +1156,67 @@ function App() {
           </section>
         )}
 
+        {page === 'Policy' && (
+          <section>
+            <div className="title">
+              <h2>Policy checks</h2>
+              <button onClick={loadPolicy}><RefreshCw size={15} /> Load</button>
+            </div>
+            <p className="hint">Checks are explicit and read-only. Rules and bundles are deterministic; proposed actions are never executed. No background monitoring or provider writes.</p>
+
+            <h3>Drift rules</h3>
+            <div className="actions"><button onClick={checkDrift}><GitCompareArrows size={15} /> Run drift check</button></div>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Severity</th><th>Description</th><th>Enabled</th></tr></thead>
+              <tbody>
+                {driftRuleList.map((rule) => (
+                  <tr key={rule.name}>
+                    <td>{rule.name}</td>
+                    <td>{rule.severity}</td>
+                    <td>{rule.description}</td>
+                    <td>{rule.enabled ? 'yes' : 'no'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {driftCheckResult && (
+              <div className="query-result">
+                <p className="hint">
+                  {driftCheckResult.summary.findings} findings
+                  {driftCheckResult.summary.by_severity && ` · ${JSON.stringify(driftCheckResult.summary.by_severity)}`}
+                </p>
+                <pre className="details">{JSON.stringify(driftCheckResult.findings, null, 2)}</pre>
+              </div>
+            )}
+
+            <h3>Declarative policy bundles</h3>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Version</th><th>Trust</th><th>Rules</th><th></th></tr></thead>
+              <tbody>
+                {bundleList.map((bundle) => (
+                  <tr key={bundle.name}>
+                    <td>{bundle.name}</td>
+                    <td>{bundle.version}</td>
+                    <td>{bundle.trust}</td>
+                    <td>{bundle.rules?.length ?? 0}</td>
+                    <td className="actions">
+                      <button onClick={() => evaluateBundle(bundle.name)}>Evaluate</button>
+                      <button onClick={() => exportBundle(bundle.name)}>Export</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {bundleResult && (
+              <div className="query-result">
+                <p className="hint">{bundleResult.summary.findings} findings for {bundleResult.bundle}</p>
+                <pre className="details">{JSON.stringify(bundleResult.findings, null, 2)}</pre>
+              </div>
+            )}
+            {bundleDetail && <pre className="details">{JSON.stringify(bundleDetail, null, 2)}</pre>}
+          </section>
+        )}
+
         {page === 'Apply' && (
           <section>
             <div className="title">
@@ -1307,7 +1409,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.25.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.26.0</b></p>
           </section>
         )}
       </main>

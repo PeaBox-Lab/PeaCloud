@@ -38,6 +38,9 @@ EPILOG = """examples:
   pea --role operator --tenant demo ownership
   pea --role operator --tenant demo view-save aws --filters '{"provider":"AWS"}'
   pea --role operator --tenant demo view-run aws
+  pea --role operator --tenant demo drift-check
+  pea --role operator --tenant demo policy-bundles
+  pea --role operator --tenant demo bundle-evaluate baseline-v1
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -224,6 +227,20 @@ def build_parser() -> argparse.ArgumentParser:
     view_run_cmd.add_argument('name')
     view_delete_cmd = sub.add_parser('view-delete', help='Delete a saved view')
     view_delete_cmd.add_argument('name')
+
+    sub.add_parser('drift-rules', help='List drift rule definitions')
+    sub.add_parser('drift-check', help='Run an explicit drift check over the latest snapshots')
+    sub.add_parser('policy-bundles', help='List declarative policy bundles')
+    bundle_cmd = sub.add_parser('policy-bundle', help='Show one policy bundle')
+    bundle_cmd.add_argument('name')
+    bundle_register_cmd = sub.add_parser('bundle-register', help='Register a JSON policy bundle spec')
+    bundle_register_cmd.add_argument('--spec', required=True, help='JSON bundle object')
+    bundle_evaluate_cmd = sub.add_parser('bundle-evaluate', help='Evaluate a bundle against tenant inventory')
+    bundle_evaluate_cmd.add_argument('name')
+    bundle_export_cmd = sub.add_parser('bundle-export', help='Export a bundle as JSON')
+    bundle_export_cmd.add_argument('name')
+    bundle_delete_cmd = sub.add_parser('bundle-delete', help='Delete a custom bundle')
+    bundle_delete_cmd.add_argument('name')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -447,6 +464,25 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.run_view(args.name)
     if command == 'view-delete':
         return client.delete_view(args.name)
+    if command == 'drift-rules':
+        return client.drift_rules()
+    if command == 'drift-check':
+        return client.run_drift_check()
+    if command == 'policy-bundles':
+        return client.policy_bundles()
+    if command == 'policy-bundle':
+        return client.policy_bundle(args.name)
+    if command == 'bundle-register':
+        spec = json.loads(args.spec)
+        if not isinstance(spec, dict):
+            raise ValueError('--spec must be a JSON object')
+        return client.register_policy_bundle(spec)
+    if command == 'bundle-evaluate':
+        return client.evaluate_policy_bundle(args.name)
+    if command == 'bundle-export':
+        return client.export_policy_bundle(args.name)
+    if command == 'bundle-delete':
+        return client.delete_policy_bundle(args.name)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -541,6 +577,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'apply-adapters': ['name', 'mutating', 'description'],
         'snapshots': ['id', 'name', 'tenant', 'created_at', 'resource_count'],
         'views': ['name', 'tenant', 'description'],
+        'drift-rules': ['name', 'severity', 'description', 'enabled'],
+        'policy-bundles': ['name', 'version', 'trust', 'enabled'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

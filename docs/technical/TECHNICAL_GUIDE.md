@@ -1,4 +1,4 @@
-# Technical Guide — v0.25.0
+# Technical Guide — v0.26.0
 
 ## Components
 
@@ -32,6 +32,8 @@
 | Audit chain | Tenant-scoped SHA-256 chain, verification, JSON export | `app/audit_chain.py` |
 | Snapshots | Tenant-scoped immutable inventory copies, deterministic drift diffs | `app/snapshots.py` |
 | Ownership/views | Tag-derived ownership maps, cost correlation, saved read-only filters | `app/ownership.py` |
+| Drift rules | Tenant-scoped rule registry, explicit snapshot checks, severity counts | `app/drift_rules.py` |
+| Policy bundles | Validated declarative JSON specs, checksums, offline evaluation/export | `app/policy_bundles.py` |
 
 ## Configuration
 
@@ -53,6 +55,7 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_ALLOW_APPLY`: default `false`. Enables mutating apply adapters only after explicit approval and `confirm=true`; keep false until a real adapter exists.
 - `PEACLOUD_AUDIT_CHAIN_FILE`: optional path for atomically written hash-chain persistence; unset means the chain is in-memory only.
 - `PEACLOUD_SNAPSHOT_FILE`: optional path for durable JSON snapshot persistence; unset means snapshots are in-memory only.
+- `PEACLOUD_DRIFT_RULES`: optional JSON list of custom drift rule specs; unset means built-in rules only.
 
 ## Queue semantics
 
@@ -79,6 +82,14 @@ The audit chain in `app/audit_chain.py` is a tenant-scoped SHA-256 hash chain ov
 `app/snapshots.py` captures a point-in-time, tenant-scoped local copy of the current read-only inventory: resources are normalized and sorted by id before storage. Snapshots are immutable, optionally persisted as JSON via `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset), and require no provider calls beyond the existing inventory read. `diff_snapshots`/`diff_latest` compare two snapshots deterministically and emit added/removed/changed resources with field-level changes, severity (`high` state; `medium` region/type/provider/tags; otherwise `low`) and counts. Creation and comparison are explicit; there is no polling or continuous automatic drift monitoring.
 
 `app/ownership.py` derives ownership from case-insensitive `owner`, `team`, `cost_center` and `environment` tags (`unassigned` when absent), groups resource counts/providers/environments and can correlate the caller's existing tenant costs. Saved views accept only allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`) and execute as read-only inventory filters. Nothing writes to a provider: no tags, resources or cloud state are modified.
+
+## Drift check and policy bundle execution model
+
+Execution is explicit and deterministic: checks are invoked by the caller, evaluation is read-only, findings are not stored and proposed actions are never executed. There is no background scheduler and no provider writes.
+
+`app/drift_rules.py` holds a tenant-scoped registry: built-ins `unexpected-resource-added`, `resource-removed`, `state-changed` (high), `owner-removed` and `region-changed` (medium), plus custom rules from `PEACLOUD_DRIFT_RULES` or explicit registration. Conditions use `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed` with optional `provider`/`from`/`to` filters. `run_drift_check(tenant)` diffs the latest two local snapshots and returns findings plus severity counts; it never writes findings to a store, queues jobs or touches providers.
+
+`app/policy_bundles.py` validates declarative JSON bundles (`name`, `version`, `description`, `author`, a SHA-256 checksum and community trust metadata), restricting conditions to allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`). Built-ins are `baseline-v1` and `cost-hygiene-v1`. `evaluate_bundle` reads tenant inventory only and returns read-only findings; `export_bundle` emits `format: peacloud-policy-bundle-v1`. There is no global policy rule registration, OPA/Cedar execution or finding-store write.
 
 ## Local verification
 

@@ -18,11 +18,13 @@ from app import budgets as cost_budgets
 from app import catalog
 from app import cost as cost_module
 from app import deployment_modes
+from app import drift_rules
 from app import estimates
 from app import integrations
 from app import marketplace
 from app import mcp
 from app import ownership
+from app import policy_bundles
 from app import rightsizing
 from app import runbooks
 from app import snapshots
@@ -45,7 +47,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.25.0'
+VERSION = '0.26.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -974,6 +976,74 @@ def view_delete(name: str, request: Request,
     if not ownership.delete_view(principal.tenant, name):
         raise HTTPException(404, 'view not found')
     _chained_audit(principal, 'view_deleted', name, {}, request)
+    return {'deleted': name, 'tenant': principal.tenant}
+
+
+@app.get('/api/drift-rules')
+def drift_rule_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return drift_rules.drift_rule_registry.list_rules()
+
+
+@app.post('/api/drift/check')
+def drift_check(principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return drift_rules.run_drift_check(principal.tenant)
+    except drift_rules.DriftRuleError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get('/api/policy-bundles')
+def policy_bundle_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return policy_bundles.list_bundles()
+
+
+@app.post('/api/policy-bundles')
+def policy_bundle_register(body: dict, request: Request,
+                           principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        bundle = policy_bundles.register_bundle(body)
+    except policy_bundles.BundleError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(
+        principal, 'policy_bundle_registered', bundle.name,
+        {'version': bundle.version, 'trust': bundle.trust}, request,
+    )
+    return bundle.to_dict()
+
+
+@app.get('/api/policy-bundles/{name}')
+def policy_bundle_get(name: str,
+                      principal: Principal = Depends(require_permission('resources:read'))):
+    bundle = policy_bundles.get_bundle(name)
+    if bundle is None:
+        raise HTTPException(404, 'policy bundle not found')
+    return bundle.to_dict()
+
+
+@app.post('/api/policy-bundles/{name}/evaluate')
+def policy_bundle_evaluate(name: str,
+                           principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return policy_bundles.evaluate_bundle(name, principal.tenant)
+    except policy_bundles.BundleError as exc:
+        raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
+
+
+@app.get('/api/policy-bundles/{name}/export')
+def policy_bundle_export(name: str,
+                         principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return policy_bundles.export_bundle(name)
+    except policy_bundles.BundleError as exc:
+        raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
+
+
+@app.delete('/api/policy-bundles/{name}')
+def policy_bundle_delete(name: str, request: Request,
+                         principal: Principal = Depends(require_permission('job:create'))):
+    if not policy_bundles.delete_bundle(name):
+        raise HTTPException(404, 'policy bundle not found')
+    _chained_audit(principal, 'policy_bundle_deleted', name, {}, request)
     return {'deleted': name, 'tenant': principal.tenant}
 
 

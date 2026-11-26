@@ -1,4 +1,4 @@
-# Security Model — v0.25.0
+# Security Model — v0.26.0
 
 ## Trust boundaries
 
@@ -18,6 +18,8 @@
 - **Client → marketplace/SBOM:** plugin manifests are validated and checksum-verified in constant time; install plans are offline proposals and never import entrypoints. The SBOM is generated deterministically from dependency manifests and contains no secrets.
 - **API → snapshot store:** snapshots are immutable, tenant-scoped copies of normalized resource data, optionally persisted as JSON via `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset). Diffs compare snapshots only; they never read or write a provider.
 - **Client → saved views:** views are tenant-scoped records with allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`). Reading and running views require `resources:read`; saving and deleting require `job:create`.
+- **Client → drift rules:** rules are tenant-scoped and read-only; an explicit `POST /api/drift/check` compares local snapshots and never stores findings, queues jobs or contacts providers. Custom specs come from `PEACLOUD_DRIFT_RULES` or explicit registration; there is no background monitoring.
+- **Client → policy bundles:** specs are validated against allowlisted fields and operators, carry a SHA-256 checksum and community trust metadata, and are tenant-scoped. Evaluation reads tenant inventory only and returns read-only findings. Exports are deterministic; no OPA/Cedar execution, global rule registration or finding-store write.
 
 ## Authorization
 
@@ -71,6 +73,16 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Saved views accept only allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`). Running a view is a read-only inventory filter requiring `resources:read`; saving and deleting views require `job:create`.
 - This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no real LLM/RAG, no hosted BYOC tier and no real provider write path.
 
+## Drift rule and policy bundle security (Phase 8 core preview)
+
+- Rules, bundles and their findings are tenant-scoped: list/get/register/evaluate/export/delete paths cannot observe or act on another tenant's rules or bundles.
+- Rule conditions only use `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed` with optional `provider`/`from`/`to` filters. Bundle conditions are restricted to allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`); invalid specs are not registered.
+- Bundle validation computes a SHA-256 checksum over the spec; verify it before registration and compare it after export. Community trust metadata is advisory — not a signature or certification.
+- Bundles and exports contain no secrets, credentials or environment values; export emits only `format: peacloud-policy-bundle-v1` data.
+- Drift checks and bundle evaluations are explicit, deterministic and read-only: findings are returned to the caller, never written to a store or queue, and proposed actions are never executed. No provider is called and no cloud state is changed.
+- There is no automatic or background drift monitoring, no built-in scheduler and no OPA/Cedar-compatible execution.
+- This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no real LLM/RAG, no hosted BYOC tier and no provider write path.
+
 ## Current limitations
 
 - The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
@@ -90,3 +102,4 @@ Permissions are enforced server-side through `require_permission(...)`:
 7. `PEACLOUD_APPROVAL_SECRET` set to the same stable value for every API worker that may verify MCP and apply approval tokens.
 8. Keep `PEACLOUD_ALLOW_APPLY=false` until a real provider adapter exists; use `dry-run` for previews and prefer `provider-stub` where no mutation is intended.
 9. Set `PEACLOUD_SNAPSHOT_FILE` to a backed-up path with restrictive permissions if snapshot durability is needed; snapshots are in-memory when unset and contain normalized resource data only.
+10. Review any `PEACLOUD_DRIFT_RULES` specs and policy bundles before use, including checksum verification; drift checks are explicit and read-only and there is no built-in scheduler.

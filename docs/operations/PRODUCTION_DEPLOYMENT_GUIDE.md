@@ -1,4 +1,4 @@
-# Deployment Guide — v0.25.0
+# Deployment Guide — v0.26.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 
@@ -46,6 +46,13 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - `PEACLOUD_SNAPSHOT_FILE` is optional. When unset, snapshots are in-memory only; when set, place the JSON file on persistent storage with restrictive permissions, include it in backups alongside the audit chain file and document a restore test. Snapshot files contain normalized resource data only and no credentials.
 - Drift diffs, ownership maps (`owner`, `team`, `cost_center`, `environment` tags) and saved views are read-only. Views execute as allowlisted inventory filters only; saving/deleting a view requires `job:create`. This is not continuous compliance monitoring or a certification.
 
+## Drift checks and policy bundles (Phase 8 core preview)
+
+- Drift checks are explicit: create at least two snapshots (`pea snapshot-create`), then run `pea drift-check` (or `POST /api/drift/check`). There is no built-in scheduler; use an external scheduler if periodic comparisons are desired. Findings are read-only and proposed actions are never executed.
+- `PEACLOUD_DRIFT_RULES` optionally supplies custom rule specs as a JSON list; unset means built-in rules only. Rules are deterministic and tenant-scoped; checks never write findings, queue jobs or call providers.
+- Review bundles before registration: validate the spec, verify its SHA-256 checksum and assess community trust metadata. Register with `pea bundle-register --spec ...` (or `POST /api/policy-bundles`, which requires `job:create`), evaluate offline with `pea bundle-evaluate NAME` (`resources:read`), and export with `pea bundle-export NAME` (`format: peacloud-policy-bundle-v1`). Keep secrets and credentials out of bundles and exports.
+- Bundles are declarative and offline: allowlisted fields/operators only, no OPA/Cedar-compatible engine execution, no global rule registration and no finding-store writes. Bundle registration/deletion requires `job:create`; evaluation and export require `resources:read`.
+
 ## Known gaps before internet exposure
 
 - The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
@@ -56,6 +63,6 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - No real LLM/RAG over org documents; agent answers and proposals are deterministic/offline.
 - No signed releases, SBOM signing or SOC2-ready controls/certification.
 - No three design partners running PeaCloud in production.
-- No continuous automatic drift monitoring or external policy bundles/OPA/Cedar compatibility; snapshots, diffs, ownership maps and views are explicit, local and read-only.
+- No continuous automatic drift monitoring, external OPA/Cedar-compatible engine execution or signed policy bundles; snapshots, diffs, drift checks, ownership maps, views and local declarative bundles are explicit, offline and read-only.
 
 Track these in [`docs/product/ROADMAP.md`](../product/ROADMAP.md).
