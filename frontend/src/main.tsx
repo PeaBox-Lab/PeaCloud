@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
-  ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut
+  ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
+  ShieldAlert, Database, TerminalSquare
 } from 'lucide-react';
 import './style.css';
 
@@ -60,6 +61,8 @@ async function apiText(path: string): Promise<string> {
 const NAV = [
   ['Dashboard', LayoutDashboard, 'overview'],
   ['Inventory', Server, 'resources:read'],
+  ['Findings', ShieldAlert, 'resources:read'],
+  ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
   ['Settings', Settings, 'overview']
@@ -76,6 +79,12 @@ function App() {
   const [status, setStatus] = useState<any>(null);
   const [metrics, setMetrics] = useState('');
   const [audit, setAudit] = useState<any[]>([]);
+  const [findings, setFindings] = useState<any[]>([]);
+  const [sources, setSources] = useState<any[]>([]);
+  const [querySql, setQuerySql] = useState('SELECT provider, count(*) AS n FROM resources GROUP BY provider');
+  const [queryExamples, setQueryExamples] = useState<any[]>([]);
+  const [queryResult, setQueryResult] = useState<any>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -106,6 +115,41 @@ function App() {
   async function loadAudit() {
     try { setAudit(await api('/api/audit')); setError(''); }
     catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadFindings() {
+    try {
+      const [list, sourceList] = await Promise.all([api('/api/findings'), api('/api/inventory/sources')]);
+      setFindings(list || []);
+      setSources(sourceList || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function refreshInventory() {
+    setRefreshing(true);
+    try {
+      const result = await api('/api/inventory/refresh', { method: 'POST' });
+      notify(`Refreshed ${result.resources} resources · ${result.findings} findings`);
+      await Promise.all([loadFindings(), loadCore()]);
+    } catch (e: any) { notify(e.message, true); }
+    finally { setRefreshing(false); }
+  }
+
+  async function loadQueryExamples() {
+    try { setQueryExamples(await api('/api/query/examples')); setError(''); }
+    catch (e: any) { notify(e.message, true); }
+  }
+
+  async function runQuery() {
+    try {
+      const result = await api('/api/query', {
+        method: 'POST',
+        body: JSON.stringify({ sql: querySql, limit: 200 })
+      });
+      setQueryResult(result);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
   }
 
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
@@ -140,7 +184,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.19.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.20.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -193,6 +237,64 @@ function App() {
                 <span>{resource.region}</span>
               </div>
             ))}
+          </section>
+        )}
+
+        {page === 'Findings' && (
+          <section>
+            <div className="title">
+              <h2>Policy findings</h2>
+              <span className="actions">
+                <button onClick={loadFindings}><RefreshCw size={15} /> Load</button>
+                {can('job:create') && <button onClick={refreshInventory} disabled={refreshing}><RefreshCw size={15} /> {refreshing ? 'Refreshing…' : 'Refresh inventory'}</button>}
+              </span>
+            </div>
+            <p className="hint">{sources.length} inventory source{sources.length === 1 ? '' : 's'} configured · {findings.length} finding{findings.length === 1 ? '' : 's'} for “{tenant}”. Proposed actions always require approval.</p>
+            {!findings.length && <p className="empty">No findings. Refresh inventory to evaluate policies.</p>}
+            <table className="data-table">
+              <thead><tr><th>Severity</th><th>Rule</th><th>Resource</th><th>Message</th><th>Proposed action</th></tr></thead>
+              <tbody>
+                {findings.map((finding) => (
+                  <tr key={finding.id}>
+                    <td><i className={`severity ${finding.severity}`}>{finding.severity}</i></td>
+                    <td>{finding.rule}</td>
+                    <td>{finding.resource_name}</td>
+                    <td>{finding.message}</td>
+                    <td className="details">{finding.proposed_action ? JSON.stringify(finding.proposed_action) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {page === 'Query' && (
+          <section>
+            <div className="title"><h2>Read-only SQL console</h2><button onClick={loadQueryExamples}><RefreshCw size={15} /> Load examples</button></div>
+            <p className="hint">Queries run against this tenant’s normalized inventory only. Writes and multi-statement SQL are rejected.</p>
+            {queryExamples.length > 0 && (
+              <div className="enqueue-row">
+                <select aria-label="Example query" onChange={(e) => setQuerySql(e.target.value)} value={queryExamples.some((x) => x.sql === querySql) ? querySql : ''}>
+                  <option value="">Choose an example…</option>
+                  {queryExamples.map((example) => <option key={example.name} value={example.sql}>{example.name}</option>)}
+                </select>
+              </div>
+            )}
+            <textarea className="sql-input" value={querySql} onChange={(e) => setQuerySql(e.target.value)} spellCheck={false} rows={3} aria-label="SQL query" />
+            <div className="actions"><button onClick={runQuery}><TerminalSquare size={15} /> Run query</button></div>
+            {queryResult && (
+              <div className="query-result">
+                <p className="hint">{queryResult.row_count} row{queryResult.row_count === 1 ? '' : 's'}{queryResult.truncated ? ' (truncated)' : ''}</p>
+                <table className="data-table">
+                  <thead><tr>{queryResult.columns.map((column: string) => <th key={column}>{column}</th>)}</tr></thead>
+                  <tbody>
+                    {queryResult.rows.map((row: any, index: number) => (
+                      <tr key={index}>{queryResult.columns.map((column: string) => <td key={column}>{row[column] === null ? '—' : String(row[column])}</td>)}</tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
         )}
 
@@ -294,7 +396,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.19.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.20.0</b></p>
           </section>
         )}
       </main>

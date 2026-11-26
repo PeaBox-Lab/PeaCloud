@@ -35,7 +35,13 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 |---|---|---|---|
 | GET | `/api/health` | public | Liveness and version |
 | GET | `/api/handlers` | `job:read` | Catalog of registered job handlers |
-| GET | `/api/resources` | `resources:read` | Tenant-filtered inventory |
+| GET | `/api/resources` | `resources:read` | Tenant-filtered normalized inventory |
+| GET | `/api/inventory/sources` | `resources:read` | Sanitized configured source list |
+| POST | `/api/inventory/refresh` | `job:create` | Re-read sources and re-evaluate policies |
+| GET | `/api/findings` | `resources:read` | Tenant-filtered policy findings |
+| GET | `/api/policies` | `resources:read` | Registered policy rules |
+| GET | `/api/query/examples` | `resources:read` | Example SQL queries |
+| POST | `/api/query` | `resources:read` | Read-only SQL over the tenant inventory |
 | GET | `/api/jobs` | `job:read` | Tenant-filtered jobs |
 | GET | `/api/jobs/{jid}` | `job:read` | Single job (403 on tenant mismatch) |
 | POST | `/api/jobs/{kind}` | `job:create` | Enqueue a job |
@@ -66,6 +72,17 @@ curl -X POST -H 'X-Role: operator' -H 'X-Tenant: demo' \
   'http://localhost:8000/api/jobs/hash?metadata=%7B%22text%22%3A%22hello%22%2C%22algorithm%22%3A%22sha256%22%7D&priority=high'
 ```
 
+### Query API
+
+`POST /api/query` takes a JSON body `{"sql": "...", "limit": 200}`. Only a single `SELECT` or `WITH … SELECT` is accepted; writes, comments and multiple statements are rejected with HTTP 400. Each call builds a throwaway in-memory table containing only the caller's tenant, so queries cannot observe other tenants. Helpers `tag(id, key)` and `extra(id, path)` read normalized tags and metadata.
+
+```bash
+curl -X POST -H 'X-Role: operator' -H 'X-Tenant: demo' \
+  -H 'Content-Type: application/json' \
+  -d '{"sql":"SELECT provider, count(*) AS n FROM resources GROUP BY provider"}' \
+  http://localhost:8000/api/query
+```
+
 ## CLI equivalent
 
 Everything above is available through the `pea` CLI (Phase 1):
@@ -75,6 +92,9 @@ python -m pea --role operator --tenant demo jobs
 python -m pea --role operator --tenant demo enqueue hash --metadata '{"text":"hello"}' --priority high
 python -m pea --role operator --tenant demo status
 python -m pea --role operator --tenant demo handlers
+python -m pea --role operator --tenant demo refresh
+python -m pea --role operator --tenant demo findings
+python -m pea --role operator --tenant demo query "SELECT provider, count(*) FROM resources GROUP BY provider"
 python -m pea --json metrics
 ```
 

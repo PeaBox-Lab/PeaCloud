@@ -1,4 +1,4 @@
-# Technical Guide — v0.19.0
+# Technical Guide — v0.20.0
 
 ## Components
 
@@ -11,6 +11,10 @@
 | Metrics | `prometheus-client` | `GET /api/metrics` |
 | Audit | Tenant-scoped append-oriented list | `GET /api/audit` |
 | Rate limit | Per-tenant sliding window | `app/ratelimit.py` |
+| Handlers | Registry + external plugin modules | `app/handlers/`, `app/plugins.py` |
+| Inventory | Lazy read-only AWS/Azure/GCP/Kubernetes SDKs | `app/providers/`, `app/inventory.py` |
+| Policy | Offline rules and proposed actions | `app/policy/` |
+| Query | Tenant-scoped read-only SQLite | `app/query.py` |
 
 ## Configuration
 
@@ -21,6 +25,9 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_REDIS_URL`: shared queue between API and workers. In-memory fallback is single-process only.
 - `PEACLOUD_RATE_LIMIT_PER_MINUTE`: default 100.
 - `WORKER_COUNT`: worker thread pool size.
+- `PEACLOUD_PLUGINS_DIR`: directory of external handler modules (default `plugins/`).
+- `PEACLOUD_DRY_RUN`: preview handler output without executing it.
+- `PEACLOUD_INVENTORY_SOURCES`: JSON array of read-only provider specs; empty uses demo inventory. Optional SDKs are in `requirements-cloud.txt`.
 
 ## Queue semantics
 

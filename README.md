@@ -1,8 +1,8 @@
-# PeaCloud v0.19.0 — Developer Preview
+# PeaCloud v0.20.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a handler registry, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, a SQL query console, a CLI and a Python SDK.
 
-> **Status:** Phase 1 (developer surface). Local/private use only until you disable dev mode and configure JWT authentication.
+> **Status:** Phase 2 (real inventory & policy). Local/private use only until you disable dev mode and configure JWT authentication. All cloud providers are strictly read-only.
 
 ## Quick start (Docker)
 
@@ -30,6 +30,8 @@ PYTHONPATH=. pytest -q
 
 If Redis is unavailable, the queue falls back to in-memory mode (single process only). Set `PEACLOUD_REDIS_URL` to use a real Redis for cross-process workers.
 
+For real cloud inventory, install the optional SDKs (`pip install -r requirements-cloud.txt`) and configure `PEACLOUD_INVENTORY_SOURCES` (see `.env.example`). With no sources, the four-resource demo inventory is used. Credentials come from each SDK's normal ambient chain — never from config files or job payloads.
+
 ## Authentication
 
 PeaCloud has two modes:
@@ -53,6 +55,9 @@ python -m pea --role operator --tenant demo enqueue hash \
   --metadata '{"text":"hello","algorithm":"sha256"}' --priority high
 python -m pea --role operator --tenant demo jobs --status queued
 python -m pea --role operator --tenant demo status
+python -m pea --role operator --tenant demo refresh
+python -m pea --role operator --tenant demo findings
+python -m pea --role operator --tenant demo query "SELECT provider, count(*) AS n FROM resources GROUP BY provider"
 python -m pea --json metrics
 ```
 
@@ -91,6 +96,13 @@ def register_handlers(registry):
 
 Broken plugins are reported and skipped; they never crash a worker.
 
+## Inventory, policy and query
+
+- **Read-only providers:** AWS (EC2/RDS/S3), Azure (VMs), GCP (Compute), Kubernetes (pods/namespaces). Source failures are isolated per provider and reported by `GET /api/inventory/refresh`.
+- **Normalized resources:** every provider maps to `id`, `name`, `provider`, `type`, `region`, `state`, `tenant`, `tags`, `extra`, `source`.
+- **Policy rules:** `untagged`, `publicly_accessible`, `idle`, `stale`, `unowned`, `unknown_state`. `POST /api/inventory/refresh` re-evaluates them; `GET /api/findings` lists tenant-scoped findings. Proposed actions **always require approval** — nothing is executed.
+- **SQL console:** `POST /api/query` accepts a single `SELECT`/`WITH` statement over the tenant's inventory. Writes, comments and multi-statement input are rejected. Helper functions `tag(id, key)` and `extra(id, path)` are available. The GUI has a Query page with example queries.
+
 ## API overview
 
 | Method | Path | Permission |
@@ -98,6 +110,12 @@ Broken plugins are reported and skipped; they never crash a worker.
 | GET | `/api/health` | public |
 | GET | `/api/handlers` | `job:read` |
 | GET | `/api/resources` | `resources:read` |
+| GET | `/api/inventory/sources` | `resources:read` |
+| POST | `/api/inventory/refresh` | `job:create` |
+| GET | `/api/findings` | `resources:read` |
+| GET | `/api/policies` | `resources:read` |
+| GET | `/api/query/examples` | `resources:read` |
+| POST | `/api/query` | `resources:read` |
 | GET | `/api/jobs` | `job:read` |
 | GET | `/api/jobs/{id}` | `job:read` |
 | POST | `/api/jobs/{kind}` | `job:create` |

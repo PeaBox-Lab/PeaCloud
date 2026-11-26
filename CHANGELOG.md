@@ -1,6 +1,15 @@
 # Changelog
 
-## v0.19.0 — Phase 1: Developer surface (in progress)
+## v0.20.0 — Phase 2: Inventory & policy (in progress)
+
+- Added optional read-only cloud providers (`requirements-cloud.txt`): AWS, Azure, GCP and Kubernetes, with lazy SDK imports and injectable factories.
+- Replaced hardcoded inventory with normalized, tenant-scoped inventory aggregation (`app/inventory.py`) with caching, de-duplication and per-source error isolation.
+- Added policy engine with six built-in rules, tenant-scoped finding store and approval-requiring proposed actions.
+- Added strict read-only SQL query API, `pea query` CLI command and GUI query console.
+- Added GUI Findings page, inventory refresh action and policy/source summaries.
+- 244 backend tests pass; frontend typecheck and production build pass.
+
+## v0.19.0 — Phase 1: Developer surface
 
 - Added `app/handlers` registry, plugin loader (`PEACLOUD_PLUGINS_DIR`) and dry-run mode (`PEACLOUD_DRY_RUN` or per-job metadata).
 - Added 10 offline safe handlers: `json_validate`, `json_diff`, `jwt_decode`, `hash`, `uuid`, `cron_parse`, `tag_audit`, `log_redact`, `cost_estimate`, `idle_check`.

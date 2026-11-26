@@ -5,16 +5,26 @@ from typing import Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from pydantic import BaseModel
 
 from app.auth import Principal, require_permission
 from app.handlers import get_handler, list_handlers
 from app.handlers.builtin import register_builtin_handlers
+from app.inventory import (
+    last_errors as inventory_errors,
+    refresh as refresh_inventory,
+    resource_dicts,
+    sources as inventory_sources,
+)
 from app.jobs import queue
 from app.observability import setup_logging, get_metrics, get_audit_log, log_event
 from app.plugins import load_plugins_from_env
+from app.policy import evaluate_resources, finding_store, list_rules as list_policy_rules
+from app.policy import builtin as policy_builtin  # registers the built-in rules
+from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.19.0'
+VERSION = '0.20.0'
 
 # The API process needs the same handler catalog as the worker process. These
 # calls are idempotent and safe at import time (TestClient does not always run
@@ -38,14 +48,6 @@ async def rate_limit_middleware_wrapper(request: Request, call_next):
     return await rate_limit_middleware(request, call_next)
 
 
-RES = [
-    {'id': 'vm-01', 'name': 'payments-api', 'provider': 'AWS', 'type': 'Virtual machine', 'region': 'ap-south-1', 'state': 'running', 'tenant': 'demo'},
-    {'id': 'vm-02', 'name': 'hr-platform', 'provider': 'Azure', 'type': 'Virtual machine', 'region': 'centralindia', 'state': 'stopped', 'tenant': 'demo'},
-    {'id': 'db-01', 'name': 'customer-db', 'provider': 'GCP', 'type': 'Database', 'region': 'asia-south1', 'state': 'available', 'tenant': 'demo'},
-    {'id': 'obj-01', 'name': 'pea-artifacts', 'provider': 'AWS', 'type': 'Object storage', 'region': 'ap-south-1', 'state': 'available', 'tenant': 'demo'}
-]
-
-
 @app.get('/api/health')
 def health():
     return {'status': 'ok', 'version': VERSION}
@@ -61,9 +63,65 @@ def audit(principal: Principal = Depends(require_permission('audit:read'))):
     return get_audit_log(principal.tenant)
 
 
+class QueryRequest(BaseModel):
+    sql: str
+    limit: int = 200
+
+
 @app.get('/api/resources')
 def resources(principal: Principal = Depends(require_permission('resources:read'))):
-    return [x for x in RES if x['tenant'] == principal.tenant]
+    return resource_dicts(principal.tenant)
+
+
+@app.get('/api/inventory/sources')
+def inventory_sources_view(principal: Principal = Depends(require_permission('resources:read'))):
+    return inventory_sources()
+
+
+@app.post('/api/inventory/refresh')
+def inventory_refresh(request: Request,
+                      principal: Principal = Depends(require_permission('job:create'))):
+    resources = refresh_inventory(principal.tenant)
+    findings = evaluate_resources([resource.to_dict() for resource in resources], principal.tenant)
+    errors = inventory_errors(principal.tenant)
+    log_event(
+        user=principal.subject,
+        action='inventory_refresh',
+        resource=principal.tenant,
+        details={'resources': len(resources), 'findings': len(findings), 'errors': errors},
+        tenant=principal.tenant,
+        request=request,
+    )
+    return {
+        'tenant': principal.tenant,
+        'resources': len(resources),
+        'findings': len(findings),
+        'errors': errors,
+    }
+
+
+@app.get('/api/findings')
+def findings(principal: Principal = Depends(require_permission('resources:read'))):
+    return finding_store.for_tenant(principal.tenant)
+
+
+@app.get('/api/policies')
+def policies(principal: Principal = Depends(require_permission('resources:read'))):
+    return list_policy_rules()
+
+
+@app.get('/api/query/examples')
+def query_examples(principal: Principal = Depends(require_permission('resources:read'))):
+    return EXAMPLE_QUERIES
+
+
+@app.post('/api/query')
+def query(body: QueryRequest,
+          principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return run_query(body.sql, resource_dicts(principal.tenant), principal.tenant, body.limit)
+    except QueryError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.get('/api/handlers')

@@ -1,4 +1,4 @@
-# Security Model — v0.19.0
+# Security Model — v0.20.0
 
 ## Trust boundaries
 
@@ -6,6 +6,8 @@
 - **API → queue:** jobs carry their tenant in the payload; list/get/cancel/retry paths compare against the authenticated principal's tenant.
 - **API → audit:** audit entries include user, tenant, action, resource, details and IP; reads are tenant-filtered and require `audit:read`.
 - **API → workers:** workers claim jobs through a single shared queue; Redis mode uses an atomic Lua claim to prevent double processing.
+- **API → cloud providers:** all adapters are strictly read-only and use ambient SDK credentials. Source specs may not carry secrets; `sources()` returns an allowlisted subset only.
+- **API → SQL:** `POST /api/query` builds a throwaway in-memory SQLite table populated exclusively with the caller's tenant, rejects writes/comments/multiple statements, and caps rows at 1000.
 
 ## Authorization
 

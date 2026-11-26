@@ -17,6 +17,9 @@ EPILOG = """examples:
   pea health
   pea --role operator --tenant demo handlers
   pea --json jobs --status queued
+  pea --role operator --tenant demo refresh
+  pea --role operator --tenant demo findings
+  pea --role operator --tenant demo query "SELECT provider, count(*) AS n FROM resources GROUP BY provider"
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -89,6 +92,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser('health', help='Check API health and version')
     sub.add_parser('resources', help='List cloud resources for the tenant')
     sub.add_parser('handlers', help='List registered job handlers')
+    sub.add_parser('sources', help='List configured read-only inventory sources')
+    sub.add_parser('refresh', help='Refresh the tenant inventory and re-evaluate policies')
+    sub.add_parser('findings', help='List policy findings for the tenant')
+    sub.add_parser('policies', help='List registered policy rules')
+
+    query_cmd = sub.add_parser('query', help='Run a read-only SQL query over the inventory')
+    query_cmd.add_argument('sql', help='SELECT or WITH ... SELECT statement')
+    query_cmd.add_argument('--limit', type=int, default=200, help='Maximum rows (1..1000)')
+    sub.add_parser('query-examples', help='Show example queries')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -150,6 +162,18 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.resources()
     if command == 'handlers':
         return client.handlers()
+    if command == 'sources':
+        return client.inventory_sources()
+    if command == 'refresh':
+        return client.refresh_inventory()
+    if command == 'findings':
+        return client.findings()
+    if command == 'policies':
+        return client.policies()
+    if command == 'query':
+        return client.query(args.sql, limit=args.limit)
+    if command == 'query-examples':
+        return client.query_examples()
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -222,13 +246,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'health': ['status', 'version'],
         'resources': ['id', 'name', 'provider', 'region', 'state'],
         'handlers': ['name', 'description', 'read_only'],
+        'sources': ['name', 'type', 'tenant', 'regions'],
+        'findings': ['id', 'severity', 'rule', 'resource_name', 'message'],
+        'policies': ['name', 'severity', 'enabled', 'description'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],
         'retry': ['id', 'kind', 'status'],
         'audit': ['timestamp', 'user', 'action', 'resource', 'tenant'],
     }.get(args.command)
-    _emit(data, args.as_json, headers)
+    if args.command == 'query' and not args.as_json and isinstance(data, dict):
+        print(format_table(data.get('rows', []), data.get('columns', [])))
+        print(f"\n({data.get('row_count', 0)} rows)")
+    else:
+        _emit(data, args.as_json, headers)
     return 0
 
 

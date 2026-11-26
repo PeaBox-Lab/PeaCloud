@@ -37,11 +37,15 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** third-party plugin works without core changes; CLI/GUI parity for top 10 actions.
 
-## Phase 2 — Real multi-cloud inventory & policy (v0.20.0, weeks 11–18)
+## Phase 2 — Real multi-cloud inventory & policy (v0.20.0, weeks 11–18, in progress)
 
-- Read-only AWS/Azure/GCP/Kubernetes adapters; multi-account support; normalized resources, tags, relationships, drift snapshots.
-- `pea query` SQL interface; saved views; ownership maps.
-- Policy-as-code (OPA/Cedar or Cloud Custodian-compatible): untagged, public, idle, stale resources with proposed remediation.
+- [x] Read-only AWS (EC2/RDS/S3), Azure (VMs), GCP (Compute) and Kubernetes (pods/namespaces) adapters with lazy SDK imports.
+- [x] Normalized resource model with tags, extra metadata, source attribution, tenant filtering and per-provider error isolation.
+- [x] Tenant-scoped findings with six built-in rules and approval-requiring proposed actions; no executions.
+- [x] Strict read-only SQL query interface with `tag()`/`extra()` helpers, CLI command and GUI console.
+- [ ] Multi-account/project discovery expansion; resource relationships and drift snapshots.
+- [ ] Saved views and ownership maps.
+- [ ] OPA/Cedar or Cloud Custodian-compatible external policy bundles.
 
 **Exit:** connect real read-only credentials, scan three clouds, produce an actionable waste/risk report; no writes without approval.
 

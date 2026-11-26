@@ -1,0 +1,15 @@
+# Optional read-only inventory SDKs for Phase 2 providers.
+# Core PeaCloud does NOT need these: provider modules import them lazily and
+# produce a clear error if a configured provider's SDK is missing.
+#
+#   pip install -r requirements-cloud.txt
+#
+# Credentials are read from each SDK's normal ambient chain (env vars, shared
+# config files, workload identity, managed identity). Never put secrets in
+# PEACLOUD_INVENTORY_SOURCES or job payloads.
+
+boto3>=1.34
+azure-identity>=1.19
+azure-mgmt-compute>=34
+google-cloud-compute>=1.20
+kubernetes>=31

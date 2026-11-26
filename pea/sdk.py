@@ -83,9 +83,10 @@ class PeaCloudClient:
         path: str,
         params: Optional[Dict[str, Any]] = None,
         raw: bool = False,
+        json_body: Optional[Dict[str, Any]] = None,
     ) -> Any:
         response = self._client.request(
-            method, self._url(path), headers=self.headers, params=params
+            method, self._url(path), headers=self.headers, params=params, json=json_body
         )
         if response.status_code >= 400:
             raise PeaCloudError(response.status_code, self._error_detail(response))
@@ -109,6 +110,24 @@ class PeaCloudClient:
 
     def handlers(self) -> List[Dict[str, Any]]:
         return self._request('GET', 'handlers')
+
+    def inventory_sources(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'inventory/sources')
+
+    def refresh_inventory(self) -> Dict[str, Any]:
+        return self._request('POST', 'inventory/refresh')
+
+    def findings(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'findings')
+
+    def policies(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'policies')
+
+    def query(self, sql: str, limit: int = 200) -> Dict[str, Any]:
+        return self._request('POST', 'query', json_body={'sql': sql, 'limit': limit})
+
+    def query_examples(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'query/examples')
 
     def jobs(self) -> List[Dict[str, Any]]:
         return self._request('GET', 'jobs')
