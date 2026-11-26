@@ -1,8 +1,8 @@
-# PeaCloud v0.22.0 — Developer Preview
+# PeaCloud v0.23.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a CLI and a Python SDK.
 
-> **Status:** Phase 4 (self-service platform). Local/private use only until you disable dev mode and configure JWT authentication. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Self-service plans and workflows run offline/dry-run by default — PeaCloud does not perform cloud writes.
+> **Status:** Phase 5 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows and agent proposals run offline/dry-run by default.
 
 ## Quick start (Docker)
 
@@ -35,6 +35,8 @@ For real cloud inventory, install the optional SDKs (`pip install -r requirement
 For real costs, point `PEACLOUD_COST_FILE` at a FOCUS-style JSON array or JSONL export. Without it, PeaCloud generates deterministic demo billing rows from the inventory so the analytics are usable offline. `PEACLOUD_BUDGETS` adds monthly budgets; jobs at or above `PEACLOUD_COST_APPROVAL_THRESHOLD` require explicit `cost_approved` metadata before enqueue.
 
 Self-service quotas come from `PEACLOUD_QUOTAS` (JSON array, e.g. `[{"tenant":"demo","max_environments":5,"max_monthly_usd":200}]`). `PEACLOUD_WEBHOOK_SECRET` is the shared secret used to verify GitHub HMAC-SHA256 and GitLab token webhooks; it must be set before the webhook endpoint will accept requests, and it is never logged. See `.env.example` for both.
+
+`PEACLOUD_APPROVAL_SECRET` signs MCP approval tokens. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. The secret is never logged. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`).
 
 ## Authentication
 
@@ -84,6 +86,21 @@ python -m pea --role admin --tenant demo execute-workflow WF_ID --apply    # adm
 python -m pea --role operator --tenant demo integrations
 python -m pea --role operator --tenant demo generate-integration github_actions --spec '{"name":"plan","template":"preview-env"}'
 python -m pea --role auditor --tenant demo audit-export --format csv
+```
+
+```bash
+# governed agent surface (Phase 5 core preview)
+python -m pea --role operator --tenant demo mcp-tools
+python -m pea --role operator --tenant demo mcp-approve create_workflow --arguments '{"name":"review","steps":[{"id":"validate","kind":"discovery","depends_on":[]}]}' --ttl 300
+python -m pea --role operator --tenant demo mcp-call create_workflow --arguments '{"name":"review","steps":[{"id":"validate","kind":"discovery","depends_on":[]}]}' --token TOKEN
+python -m pea --role operator --tenant demo ask "how many idle resources are there?"
+python -m pea --role operator --tenant demo runbooks
+python -m pea --role operator --tenant demo propose --evidence '{"finding":"idle"}'
+python -m pea --role operator --tenant demo marketplace
+python -m pea --role operator --tenant demo install-plan demo-header-plugin
+python -m pea --role operator --tenant demo modes
+python -m pea --role operator --tenant demo mode local
+python -m pea --role operator --tenant demo sbom
 ```
 
 ```python
@@ -143,6 +160,18 @@ Broken plugins are reported and skipped; they never crash a worker.
 
 These are planning/approval surfaces only. A real apply path with explicit approval does not exist yet.
 
+## Governed agent surface
+
+Phase 5 core is deterministic and offline — there is no LLM, no RAG, no network access and no provider writes.
+
+- **MCP-style tools:** eight built-ins (`inventory_list`, `findings_list`, `query_inventory`, `cost_summary`, `budget_status`, `rightsizing_list`, `estimate_plan`, `create_workflow`) plus explicitly registered custom tools. Seven tools are read-only. `create_workflow` is allowlisted, requires `job:create` and an HMAC approval token bound to the tool, canonical arguments, tenant, subject and expiry (`PEACLOUD_APPROVAL_SECRET`); verification is constant-time. Calls without a valid token return HTTP 428 with `detail` plus `requirements`; tool permission failures return 403.
+- **Ask:** tenant-scoped deterministic intents (`inventory_count`, `inventory_idle`, `cost_summary`, `cost_allocation`, `cost_anomalies`, `budget_status`, `rightsizing`, `unknown`). SQL, comments and semicolons are rejected. `SUGGESTED_QUESTIONS` is available.
+- **Runbooks:** four offline runbooks (`idle-resource`, `untagged-resource`, `cost-anomaly`, `rightsizing`) with approval-required steps, rollback metadata and a deterministic cost preview. Proposals are unexecuted workflow plans (`approval_required: true`, `executed: false`).
+- **Marketplace:** validated plugin manifests with deterministic built-ins, constant-time checksum verification and approval-gated offline install plans. Entrypoints are never imported or executed.
+- **Deployment modes and SBOM:** `local`, `byoc`, `hosted` and `msp` templates; only `local` is deployment-ready, the rest are roadmap/template-only with documented gaps. The CycloneDX-like SBOM is generated deterministically from requirements and the frontend lockfile.
+
+A frontend Agent page exposes these surfaces; no hosted BYOC tier, signed releases or SOC2 certification exist.
+
 ## API overview
 
 | Method | Path | Permission |
@@ -185,6 +214,17 @@ These are planning/approval surfaces only. A real apply path with explicit appro
 | GET | `/api/integrations` | `resources:read` |
 | POST | `/api/integrations/generate` | `resources:read` |
 | POST | `/api/webhooks/{provider}` | signed webhook (`PEACLOUD_WEBHOOK_SECRET`) |
+| GET | `/api/mcp/tools` | `resources:read` |
+| POST | `/api/mcp/approvals` | `job:create` |
+| POST | `/api/mcp/call` | `resources:read` (tool permission enforced in server) |
+| POST | `/api/ask` | `resources:read` |
+| GET | `/api/runbooks` | `resources:read` |
+| POST | `/api/runbooks/propose` | `job:create` |
+| GET | `/api/marketplace` | `resources:read` |
+| POST | `/api/marketplace/install-plan` | `job:create` |
+| GET | `/api/deployment-modes` | `resources:read` |
+| GET | `/api/deployment-modes/{name}` | `resources:read` |
+| GET | `/api/sbom` | `resources:read` |
 
 Jobs support `priority` (`low`/`normal`/`high`), `metadata`, `max_attempts` (1–10), idempotency keys, retry backoff, cancellation, and a dead-letter queue.
 

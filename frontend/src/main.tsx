@@ -4,7 +4,7 @@ import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
   ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles,
-  Boxes, Download
+  Boxes, Download, Bot
 } from 'lucide-react';
 import './style.css';
 
@@ -46,7 +46,10 @@ async function api<T = any>(path: string, options: RequestInit = {}): Promise<T>
   const text = await response.text();
   if (!response.ok) {
     let detail = text;
-    try { detail = JSON.parse(text).detail || text; } catch { /* plain text error */ }
+    try {
+      const parsed = JSON.parse(text);
+      detail = typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail || parsed);
+    } catch { /* plain text error */ }
     throw new Error(detail || `Request failed (${response.status})`);
   }
   return (text ? JSON.parse(text) : null) as T;
@@ -65,6 +68,7 @@ const NAV = [
   ['Findings', ShieldAlert, 'resources:read'],
   ['Cost', Wallet, 'resources:read'],
   ['Self-service', Boxes, 'resources:read'],
+  ['Agent', Bot, 'resources:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
@@ -111,6 +115,21 @@ function App() {
   const [integrationKind, setIntegrationKind] = useState('github_actions');
   const [integrationSpec, setIntegrationSpec] = useState('{"name":"PeaCloud preview","tenant":"demo"}');
   const [integrationResult, setIntegrationResult] = useState<any>(null);
+  const [agentQuestion, setAgentQuestion] = useState('what did we spend by team?');
+  const [agentAnswer, setAgentAnswer] = useState<any>(null);
+  const [mcpTools, setMcpTools] = useState<any[]>([]);
+  const [mcpTool, setMcpTool] = useState('inventory_list');
+  const [mcpArguments, setMcpArguments] = useState('{}');
+  const [mcpResult, setMcpResult] = useState<any>(null);
+  const [runbookList, setRunbookList] = useState<any[]>([]);
+  const [proposalEvidence, setProposalEvidence] = useState('{"rule":"idle","resource_id":"vm-1"}');
+  const [proposal, setProposal] = useState<any>(null);
+  const [pluginList, setPluginList] = useState<any[]>([]);
+  const [installPlan, setInstallPlan] = useState<any>(null);
+  const [modeList, setModeList] = useState<any[]>([]);
+  const [modeName, setModeName] = useState('local');
+  const [modeDetail, setModeDetail] = useState<any>(null);
+  const [sbom, setSbom] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -319,6 +338,94 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadAgent() {
+    try {
+      const [tools, books, plugins, modes] = await Promise.all([
+        api('/api/mcp/tools'),
+        api('/api/runbooks'),
+        api('/api/marketplace'),
+        api('/api/deployment-modes')
+      ]);
+      setMcpTools(tools || []);
+      setRunbookList(books || []);
+      setPluginList(plugins || []);
+      setModeList(modes || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function askAgent() {
+    try {
+      setAgentAnswer(await api('/api/ask', {
+        method: 'POST',
+        body: JSON.stringify({ question: agentQuestion })
+      }));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function callMcpTool() {
+    try {
+      const args = JSON.parse(mcpArguments || '{}');
+      const selected = mcpTools.find((tool) => tool.name === mcpTool);
+      let approvalToken: string | undefined;
+      if (selected && !selected.read_only && can('job:create')) {
+        const approval = await api('/api/mcp/approvals', {
+          method: 'POST',
+          body: JSON.stringify({ tool: mcpTool, arguments: args })
+        });
+        approvalToken = approval.token;
+      }
+      const result = await api('/api/mcp/call', {
+        method: 'POST',
+        body: JSON.stringify({
+          tool: mcpTool,
+          arguments: args,
+          approval_token: approvalToken
+        })
+      });
+      setMcpResult(result);
+      notify(`Called ${mcpTool}${approvalToken ? ' with approval' : ''}`);
+      await loadAgent();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function proposeRunbook() {
+    try {
+      const evidence = JSON.parse(proposalEvidence || '{}');
+      setProposal(await api('/api/runbooks/propose', {
+        method: 'POST',
+        body: JSON.stringify({ evidence })
+      }));
+      notify('Remediation plan proposed (not executed)');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function createInstallPlan(name: string) {
+    try {
+      setInstallPlan(await api('/api/marketplace/install-plan', {
+        method: 'POST',
+        body: JSON.stringify({ name })
+      }));
+      notify('Offline install plan created');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function renderMode(name: string) {
+    try {
+      setModeName(name);
+      setModeDetail(await api(`/api/deployment-modes/${encodeURIComponent(name)}`));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadSbom() {
+    try {
+      setSbom(await api('/api/sbom'));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -351,7 +458,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.22.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.23.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -645,6 +752,130 @@ function App() {
           </section>
         )}
 
+        {page === 'Agent' && (
+          <section>
+            <div className="title">
+              <h2>Governed agent surface</h2>
+              <button onClick={loadAgent}><RefreshCw size={15} /> Load</button>
+            </div>
+            <p className="hint">Deterministic and offline: no LLM, no network calls, no provider writes. MCP mutations only create planned workflows with an approval token.</p>
+
+            <h3>Ask PeaCloud</h3>
+            <div className="enqueue-row">
+              <input value={agentQuestion} onChange={(e) => setAgentQuestion(e.target.value)} aria-label="Question" placeholder="Ask about inventory, cost, budgets or savings" />
+              <button onClick={askAgent}><Bot size={15} /> Ask</button>
+            </div>
+            <div className="actions">
+              {[
+                'how many resources do we have?',
+                'which resources are idle or wasteful?',
+                'what did we spend by team?',
+                'show cost anomalies',
+                'what is our budget status?',
+                'where can we save money?'
+              ].map((question) => (
+                <button key={question} onClick={() => setAgentQuestion(question)}>{question}</button>
+              ))}
+            </div>
+            {agentAnswer && (
+              <div className="query-result">
+                <p className="hint">{agentAnswer.intent} · {agentAnswer.answer}</p>
+                <pre className="details">{JSON.stringify(agentAnswer.data, null, 2)}</pre>
+              </div>
+            )}
+
+            <h3>MCP tools</h3>
+            <table className="data-table">
+              <thead><tr><th>Tool</th><th>Permission</th><th>Access</th><th>Description</th><th></th></tr></thead>
+              <tbody>
+                {mcpTools.map((tool) => (
+                  <tr key={tool.name}>
+                    <td>{tool.name}</td>
+                    <td>{tool.permission}</td>
+                    <td>{tool.read_only ? 'read-only' : 'approval-gated'}</td>
+                    <td>{tool.description}</td>
+                    <td><button onClick={() => setMcpTool(tool.name)}>Select</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <textarea className="sql-input" value={mcpArguments} onChange={(e) => setMcpArguments(e.target.value)} rows={3} spellCheck={false} aria-label="MCP tool arguments JSON" />
+            <div className="actions">
+              <button onClick={callMcpTool}>
+                <Play size={15} /> Call {mcpTool}
+                {mcpTools.find((tool) => tool.name === mcpTool)?.read_only ? '' : ' (with approval)'}
+              </button>
+            </div>
+            {mcpResult && <pre className="details">{JSON.stringify(mcpResult, null, 2)}</pre>}
+
+            <h3>Runbooks</h3>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Title</th><th>Severity</th><th>Savings/mo</th></tr></thead>
+              <tbody>
+                {runbookList.map((book) => (
+                  <tr key={book.name}>
+                    <td>{book.name}</td><td>{book.title}</td>
+                    <td><i className={`severity ${book.severity}`}>{book.severity}</i></td>
+                    <td>${book.estimated_monthly_usd}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <textarea className="sql-input" value={proposalEvidence} onChange={(e) => setProposalEvidence(e.target.value)} rows={3} spellCheck={false} aria-label="Runbook evidence JSON" />
+            <div className="actions">
+              {can('job:create') && <button onClick={proposeRunbook}><Sparkles size={15} /> Propose remediation</button>}
+            </div>
+            {proposal && (
+              <div className="query-result">
+                <p className="hint">{proposal.runbook.name} · approval required · executed: {String(proposal.executed)}</p>
+                <pre className="details">{JSON.stringify(proposal, null, 2)}</pre>
+              </div>
+            )}
+
+            <h3>Plugin marketplace</h3>
+            <p className="hint">Manifest catalog only. Install plans are offline and never import plugin entrypoints.</p>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Version</th><th>Trust</th><th>Permissions</th><th></th></tr></thead>
+              <tbody>
+                {pluginList.map((plugin) => (
+                  <tr key={plugin.name}>
+                    <td>{plugin.name}</td><td>{plugin.version}</td><td>{plugin.trust}</td>
+                    <td className="details">{(plugin.permissions || []).join(', ')}</td>
+                    <td>{can('job:create') && <button onClick={() => createInstallPlan(plugin.name)}>Plan</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {installPlan && <pre className="details">{JSON.stringify(installPlan, null, 2)}</pre>}
+
+            <h3>Deployment modes</h3>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Ready</th><th>Isolation</th><th>Notes</th><th></th></tr></thead>
+              <tbody>
+                {modeList.map((mode) => (
+                  <tr key={mode.name}>
+                    <td>{mode.name}</td>
+                    <td>{String(mode.deployment_ready)}</td>
+                    <td>{mode.tenant_isolation}</td>
+                    <td className="details">{(mode.notes || []).join(' ')}</td>
+                    <td><button onClick={() => renderMode(mode.name)}>Render</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {modeDetail && <pre className="details">{JSON.stringify(modeDetail, null, 2)}</pre>}
+
+            <h3>SBOM</h3>
+            <div className="actions"><button onClick={loadSbom}><Download size={15} /> Load SBOM</button></div>
+            {sbom && (
+              <div className="query-result">
+                <p className="hint">{sbom.bomFormat} {sbom.specVersion} · {sbom.components.length} components</p>
+                <pre className="details">{JSON.stringify(sbom.components.slice(0, 25), null, 2)}</pre>
+              </div>
+            )}
+          </section>
+        )}
+
         {page === 'Query' && (
           <section>
             <div className="title"><h2>Read-only SQL console</h2><button onClick={loadQueryExamples}><RefreshCw size={15} /> Load examples</button></div>
@@ -779,7 +1010,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.22.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.23.0</b></p>
           </section>
         )}
       </main>

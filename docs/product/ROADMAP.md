@@ -72,13 +72,21 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** developer self-services a preview environment in under 10 minutes with guardrails; the unchecked items above remain external, and no production-readiness claim is made.
 
-## Phase 5 — AI-native & ecosystem (v1.0, weeks 41–52+)
+## Phase 5 — AI-native & ecosystem (v1.0 target; v0.23.0 core preview, weeks 41–52+)
 
-- Governed MCP server: read-only by default, allowlisted mutations, approval tokens.
-- Natural-language inventory/cost queries, runbook recommendations, RAG over org docs.
-- Plugin marketplace, hosted BYOC tier, MSP mode, HA, signed releases, SBOM, SOC2-ready controls.
+- [x] Governed MCP-style tools: read-only by default, allowlisted `create_workflow`, HMAC approval tokens bound to exact arguments/principal; no network, LLM or provider writes.
+- [x] Deterministic tenant-scoped NL-style inventory/cost queries and offline runbooks with approval steps, rollback metadata and cost previews.
+- [x] Plugin marketplace manifests with constant-time checksum verification and offline install plans; entrypoints are never imported.
+- [x] Deployment mode templates (local/byoc/hosted/msp; only `local` is deployment-ready) and a deterministic SBOM generator.
+- [ ] Real LLM/RAG over org documents.
+- [ ] Hosted BYOC tier and MSP operations.
+- [ ] High availability (HA).
+- [ ] Signed releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Agent-proposed costed remediation with a real apply path and explicit human approval.
+- [ ] Three design partners in production.
 
-**Exit:** agent proposes a costed remediation job awaiting human approval; three design partners in production.
+**Exit:** v0.23.0 delivers a governed, deterministic offline preview with unexecuted costed plans; real LLM/RAG, hosted BYOC/MSP, HA, signed releases, SOC2-ready controls, real apply approval and three design partners in production remain open. No production-readiness claim is made.
 
 ## Anti-goals
 

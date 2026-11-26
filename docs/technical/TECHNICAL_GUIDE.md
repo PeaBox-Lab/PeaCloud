@@ -1,4 +1,4 @@
-# Technical Guide — v0.22.0
+# Technical Guide — v0.23.0
 
 ## Components
 
@@ -22,6 +22,12 @@
 | Workflows | Tenant-scoped DAGs, approval gates, compensation | `app/workflows.py` |
 | Catalog | Templates, `{input.*}` rendering, quota checks | `app/catalog.py` |
 | Integrations | CI/IaC generators, signed webhook verification | `app/integrations.py` |
+| MCP | Governed tool registry, HMAC approval tokens | `app/mcp.py` |
+| Ask | Deterministic tenant-scoped question intents | `app/ask.py` |
+| Runbooks | Offline runbooks, unexecuted costed proposals | `app/runbooks.py` |
+| Marketplace | Manifests, checksums, offline install plans | `app/marketplace.py` |
+| Deployment modes | local/byoc/hosted/msp templates | `app/deployment_modes.py` |
+| SBOM | Deterministic CycloneDX-like inventory | `app/sbom.py`, `scripts/generate_sbom.py` |
 
 ## Configuration
 
@@ -39,6 +45,7 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_BUDGETS`: JSON array of monthly budgets; `PEACLOUD_COST_APPROVAL_THRESHOLD` sets the USD approval gate (default 10).
 - `PEACLOUD_QUOTAS`: JSON array of tenant quota specs (`tenant`, `max_environments`, `max_monthly_usd`); empty uses the built-in defaults (5 environments, $200/month).
 - `PEACLOUD_WEBHOOK_SECRET`: shared secret for GitHub HMAC-SHA256 / GitLab token webhooks; webhook requests return 503 until it is configured (secret is never logged).
+- `PEACLOUD_APPROVAL_SECRET`: HMAC secret for MCP approval tokens; empty generates a random per-process secret. Set a stable value in multi-worker deployments so tokens verify across processes (secret is never logged).
 
 ## Queue semantics
 
@@ -49,6 +56,10 @@ In Redis mode, ready jobs live in `ready:high`, `ready:normal`, `ready:low` sort
 ## Self-service execution model
 
 Catalog plan → approval gate → execute (dry-run default) → optional admin-only `approved`/`--live` bypass. `app/catalog.py` renders templates and checks quotas but never provisions; `app/workflows.py` validates the DAG, runs topological levels, pauses at `approval_required` steps, resumes after `approve_step`, skips dependents of failed steps and compensates completed steps in reverse order. The default executor calls the existing handler registry (for example `diagnostic` and `discovery`), so no cloud writes occur. CI/IaC generators emit plan → approval → queued-apply files only; signed webhooks are verified with `PEACLOUD_WEBHOOK_SECRET` and normalized to audit events. An explicit, approved apply path is future work.
+
+## Governed agent execution model
+
+Read-only by default: seven MCP tools only observe tenant data. The only mutation, `create_workflow`, is allowlisted, requires `job:create` and an HMAC approval token bound to the exact canonical arguments, tool, tenant, subject and expiry; verification is constant-time. A missing/invalid token returns HTTP 428 with `detail` plus `requirements`, and tool permission failures return 403. Runbook and marketplace proposals are offline workflow plans (`approval_required: true`, `executed: false`); plugin entrypoints are never imported. There is no LLM/RAG, no network access and no provider write path.
 
 ## Local verification
 

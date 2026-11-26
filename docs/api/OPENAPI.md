@@ -8,6 +8,12 @@ python scripts/export_openapi.py
 
 FastAPI also serves it live at `/openapi.json` and `/docs` when the app is running.
 
+Generate the CycloneDX-like SBOM (from `requirements*.txt` and `frontend/package-lock.json`):
+
+```bash
+python scripts/generate_sbom.py --output sbom.json
+```
+
 ## Authentication
 
 Every endpoint except `/api/health` requires a permission. Two modes:
@@ -71,6 +77,17 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | GET | `/api/integrations` | `resources:read` | CI/IaC/webhook adapter catalog |
 | POST | `/api/integrations/generate` | `resources:read` | Generate CI/IaC configuration or command |
 | POST | `/api/webhooks/{provider}` | signed webhook | Verify and normalize a GitHub/GitLab event |
+| GET | `/api/mcp/tools` | `resources:read` | List governed MCP-style tools available to the caller |
+| POST | `/api/mcp/approvals` | `job:create` | Issue an HMAC approval token for `{tool, arguments, ttl_seconds=300}` |
+| POST | `/api/mcp/call` | `resources:read` | Call `{tool, arguments, approval_token?}`; tool permission enforced server-side |
+| POST | `/api/ask` | `resources:read` | Deterministic tenant-scoped answer to `{question}` |
+| GET | `/api/runbooks` | `resources:read` | Four offline runbooks with approval steps and rollback metadata |
+| POST | `/api/runbooks/propose` | `job:create` | Return an unexecuted, costed workflow plan from `{evidence}` |
+| GET | `/api/marketplace` | `resources:read` | Validated plugin manifests |
+| POST | `/api/marketplace/install-plan` | `job:create` | Offline, approval-gated install plan from `{name}` |
+| GET | `/api/deployment-modes` | `resources:read` | local/byoc/hosted/msp configuration templates |
+| GET | `/api/deployment-modes/{name}` | `resources:read` | One mode template with readiness gaps |
+| GET | `/api/sbom` | `resources:read` | Deterministic CycloneDX-like SBOM |
 
 ### Enqueue parameters
 
@@ -134,9 +151,18 @@ Only estimates are returned; nothing is applied. Enqueue responses include `cost
 
 `POST /api/webhooks/{provider}?tenant=demo` requires `PEACLOUD_WEBHOOK_SECRET`. GitHub uses `X-Hub-Signature-256` (HMAC-SHA256 over the raw body); GitLab uses `X-Gitlab-Token`. Verification is constant-time and the shared secret is never logged. Accepted payloads are normalized to a small event summary and audited. A missing secret returns HTTP 503 and a bad signature returns HTTP 401.
 
+### Governed agent surface (Phase 5 core preview)
+
+Deterministic and offline throughout: no LLM, no RAG, no network calls and no provider writes.
+
+- **MCP approval flow:** `GET /api/mcp/tools` lists tools (seven read-only; `create_workflow` is allowlisted and needs `job:create`). Issue a token with `POST /api/mcp/approvals` using the exact arguments you will call with; the HMAC token is bound to tool + canonical arguments + tenant + subject + expiry and verified in constant time with `PEACLOUD_APPROVAL_SECRET`. Pass it as `approval_token` to `POST /api/mcp/call`. A missing or invalid token returns HTTP 428 with `detail` plus `requirements`; a tool permission failure returns 403. Custom tools require explicit registration.
+- **Ask:** `POST /api/ask` takes `{"question": "..."}` and returns a deterministic answer for one tenant-scoped intent (`inventory_count`, `inventory_idle`, `cost_summary`, `cost_allocation`, `cost_anomalies`, `budget_status`, `rightsizing`, `unknown`). SQL, comments and semicolons are rejected with HTTP 400. `SUGGESTED_QUESTIONS` is available.
+- **Unexecuted proposals:** `POST /api/runbooks/propose` and `POST /api/marketplace/install-plan` return plans with `approval_required: true` and `executed: false`; runbook plans carry a deterministic cost preview and rollback metadata. Plugin entrypoints are never imported or executed.
+- **Deployment templates:** only `local` is `deployment_ready`; `byoc`, `hosted` and `msp` are roadmap/template-only with explicit gaps.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–4):
+Everything above is available through the `pea` CLI (Phases 1–5); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode` and `sbom`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -161,6 +187,17 @@ python -m pea --role admin --tenant demo execute-workflow WF_ID --apply --live
 python -m pea --role operator --tenant demo integrations
 python -m pea --role operator --tenant demo generate-integration github_actions --spec '{"name":"plan"}'
 python -m pea --role auditor --tenant demo audit-export --format csv
+python -m pea --role operator --tenant demo mcp-tools
+python -m pea --role operator --tenant demo mcp-approve create_workflow --arguments '{"name":"review","steps":[{"id":"validate","kind":"discovery","depends_on":[]}]}' --ttl 300
+python -m pea --role operator --tenant demo mcp-call create_workflow --arguments '{"name":"review","steps":[{"id":"validate","kind":"discovery","depends_on":[]}]}' --token TOKEN
+python -m pea --role operator --tenant demo ask "how many idle resources are there?"
+python -m pea --role operator --tenant demo runbooks
+python -m pea --role operator --tenant demo propose --evidence '{"finding":"idle"}'
+python -m pea --role operator --tenant demo marketplace
+python -m pea --role operator --tenant demo install-plan demo-header-plugin
+python -m pea --role operator --tenant demo modes
+python -m pea --role operator --tenant demo mode local
+python -m pea --role operator --tenant demo sbom
 python -m pea --json metrics
 ```
 

@@ -248,3 +248,48 @@ class PeaCloudClient:
 
     def generate_integration(self, kind: str, spec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         return self._request('POST', 'integrations/generate', json_body={'kind': kind, 'spec': spec or {}})
+
+    def mcp_tools(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'mcp/tools')
+
+    def issue_mcp_approval(self, tool: str, arguments: Optional[Dict[str, Any]] = None,
+                           ttl_seconds: int = 300) -> Dict[str, Any]:
+        return self._request(
+            'POST', 'mcp/approvals',
+            json_body={'tool': tool, 'arguments': arguments or {}, 'ttl_seconds': ttl_seconds},
+        )
+
+    def call_mcp_tool(self, tool: str, arguments: Optional[Dict[str, Any]] = None,
+                      approval_token: Optional[str] = None) -> Dict[str, Any]:
+        return self._request(
+            'POST', 'mcp/call',
+            json_body={
+                'tool': tool,
+                'arguments': arguments or {},
+                'approval_token': approval_token,
+            },
+        )
+
+    def ask(self, question: str) -> Dict[str, Any]:
+        return self._request('POST', 'ask', json_body={'question': question})
+
+    def runbooks(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'runbooks')
+
+    def propose_remediation(self, evidence: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return self._request('POST', 'runbooks/propose', json_body={'evidence': evidence or {}})
+
+    def marketplace(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'marketplace')
+
+    def install_plan(self, name: str) -> Dict[str, Any]:
+        return self._request('POST', 'marketplace/install-plan', json_body={'name': name})
+
+    def deployment_modes(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'deployment-modes')
+
+    def deployment_mode(self, name: str) -> Dict[str, Any]:
+        return self._request('GET', f'deployment-modes/{name}')
+
+    def sbom(self) -> Dict[str, Any]:
+        return self._request('GET', 'sbom')

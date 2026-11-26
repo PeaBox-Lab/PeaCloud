@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.23.0 — Phase 5 core preview: governed agent surface
+
+- Added `app/mcp.py`: governed MCP-style tool server with eight read-only/allowlisted built-ins (`inventory_list`, `findings_list`, `query_inventory`, `cost_summary`, `budget_status`, `rightsizing_list`, `estimate_plan`, `create_workflow`). `create_workflow` requires `job:create` and an HMAC approval token bound to tool + canonical arguments + tenant + subject + expiry (`PEACLOUD_APPROVAL_SECRET`), verified in constant time. Custom tools require explicit registration; no network/LLM/provider writes.
+- Added `app/ask.py`: deterministic tenant-scoped question answering with inventory, cost, budget and rightsizing intents; SQL, comments and semicolons are rejected. No LLM and no network.
+- Added `app/runbooks.py` (four offline runbooks with approval steps, rollback metadata and deterministic cost previews), `app/marketplace.py` (validated manifests, constant-time checksums, offline install plans without entrypoint imports), `app/deployment_modes.py` (local/byoc/hosted/msp templates; only `local` is deployment-ready) and `app/sbom.py` with `scripts/generate_sbom.py`.
+- Added 11 API endpoints (`/api/mcp/tools`, `/api/mcp/approvals`, `/api/mcp/call`, `/api/ask`, `/api/runbooks`, `/api/runbooks/propose`, `/api/marketplace`, `/api/marketplace/install-plan`, `/api/deployment-modes`, `/api/deployment-modes/{name}`, `/api/sbom`), matching SDK methods and CLI commands. App version is now 0.23.0.
+- Added `PEACLOUD_APPROVAL_SECRET` to `.env.example` (empty means random per process; set a stable value across workers). Runbook and install-plan proposals are unexecuted (`approval_required: true`, `executed: false`).
+- Added a frontend Agent page and refreshed docs for the governed, deterministic and offline AI surface. No real LLM/RAG, hosted BYOC, signed releases or SOC2 certification is claimed.
+- Verification: 557 backend tests passed (1 pre-existing Starlette/httpx warning); frontend typecheck and production build passed; OpenAPI v0.23.0 regenerated; Compose config validated; generated SBOM contains 132 components. Real LLM/RAG, hosted BYOC, HA, signed releases and SOC2 controls remain future work.
+
 ## v0.22.0 — Phase 4: Self-service platform
 
 - Added `app/workflows.py`: tenant-scoped offline DAG engine with validated `Step`/`Workflow` specs, topological levels, approval gates and resume, dependency skips, reverse-topological compensation and status summaries. Dry-run is the default; `approved: true` is accepted only from `admin`. The default executor calls existing handlers and never writes to a provider.

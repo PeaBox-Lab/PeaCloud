@@ -10,12 +10,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from app import ask as ask_module
 from app import budgets as cost_budgets
 from app import catalog
 from app import cost as cost_module
+from app import deployment_modes
 from app import estimates
 from app import integrations
+from app import marketplace
+from app import mcp
 from app import rightsizing
+from app import runbooks
+from app import sbom
 from app import workflows
 from app.auth import Principal, require_permission
 from app.handlers import get_handler, list_handlers
@@ -34,7 +40,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.22.0'
+VERSION = '0.23.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -228,6 +234,30 @@ class CatalogRequest(BaseModel):
 class IntegrationRequest(BaseModel):
     kind: str
     spec: dict = {}
+
+
+class McpApprovalRequest(BaseModel):
+    tool: str
+    arguments: dict = {}
+    ttl_seconds: int = 300
+
+
+class McpCallRequest(BaseModel):
+    tool: str
+    arguments: dict = {}
+    approval_token: Optional[str] = None
+
+
+class AskRequest(BaseModel):
+    question: str
+
+
+class RunbookProposeRequest(BaseModel):
+    evidence: dict = {}
+
+
+class MarketplaceInstallRequest(BaseModel):
+    name: str
 
 
 @app.get('/api/resources')
@@ -525,6 +555,131 @@ async def webhook(provider: str, request: Request,
         request=request,
     )
     return {'status': 'accepted', 'event': event}
+
+
+@app.get('/api/mcp/tools')
+def mcp_tools(principal: Principal = Depends(require_permission('resources:read'))):
+    return mcp.tool_registry.list_tools(principal.permissions)
+
+
+@app.post('/api/mcp/approvals')
+def mcp_approvals(body: McpApprovalRequest, request: Request,
+                  principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        token = mcp.issue_approval_token(
+            body.tool, body.arguments, principal, ttl_seconds=body.ttl_seconds
+        )
+    except mcp.ToolError as exc:
+        raise HTTPException(400, str(exc))
+    log_event(
+        user=principal.subject,
+        action='mcp_approval_issued',
+        resource=body.tool,
+        details={'tool': body.tool, 'expires_at': token.get('expires_at')},
+        tenant=principal.tenant,
+        request=request,
+    )
+    return token
+
+
+@app.post('/api/mcp/call')
+def mcp_call(body: McpCallRequest, request: Request,
+             principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        result = mcp.call_tool(
+            body.tool, body.arguments, principal, approval_token=body.approval_token
+        )
+    except mcp.ApprovalRequired as exc:
+        raise HTTPException(428, {
+            'detail': str(exc),
+            'requirements': exc.requirements,
+        })
+    except mcp.ToolError as exc:
+        status = 403 if 'permission' in str(exc).lower() else 400
+        raise HTTPException(status, str(exc))
+    log_event(
+        user=principal.subject,
+        action='mcp_tool_call',
+        resource=body.tool,
+        details={'read_only': result['read_only']},
+        tenant=principal.tenant,
+        request=request,
+    )
+    return result
+
+
+@app.post('/api/ask')
+def ask(body: AskRequest, principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return ask_module.answer(body.question, principal.tenant)
+    except ask_module.AskError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get('/api/runbooks')
+def runbook_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return runbooks.list_runbooks()
+
+
+@app.post('/api/runbooks/propose')
+def runbook_propose(body: RunbookProposeRequest, request: Request,
+                    principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        proposal = runbooks.propose_remediation(body.evidence, principal.tenant)
+    except runbooks.RunbookError as exc:
+        raise HTTPException(400, str(exc))
+    log_event(
+        user=principal.subject,
+        action='runbook_proposed',
+        resource=proposal['runbook']['name'],
+        details={'approval_required': proposal['approval_required']},
+        tenant=principal.tenant,
+        request=request,
+    )
+    return proposal
+
+
+@app.get('/api/marketplace')
+def marketplace_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return marketplace.list_manifests()
+
+
+@app.post('/api/marketplace/install-plan')
+def marketplace_install(body: MarketplaceInstallRequest, request: Request,
+                        principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        plan = marketplace.install_plan(body.name, principal.tenant)
+    except marketplace.MarketplaceError as exc:
+        status = 404 if 'unknown plugin' in str(exc).lower() else 400
+        raise HTTPException(status, str(exc))
+    log_event(
+        user=principal.subject,
+        action='plugin_install_plan',
+        resource=body.name,
+        details={'executed': plan['executed']},
+        tenant=principal.tenant,
+        request=request,
+    )
+    return plan
+
+
+@app.get('/api/deployment-modes')
+def deployment_mode_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return deployment_modes.list_modes()
+
+
+@app.get('/api/deployment-modes/{name}')
+def deployment_mode_render(name: str,
+                           principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return deployment_modes.render_mode(name, principal.tenant)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.get('/api/sbom')
+def sbom_get(principal: Principal = Depends(require_permission('resources:read'))):
+    return sbom.generate_sbom()
 
 
 @app.get('/api/handlers')

@@ -26,6 +26,10 @@ EPILOG = """examples:
   pea --role operator --tenant demo templates
   pea --role operator --tenant demo request-env --template preview-env --input service=api
   pea --role operator --tenant demo workflows
+  pea --role operator --tenant demo mcp-tools
+  pea --role operator --tenant demo ask "what did we spend by team?"
+  pea --role operator --tenant demo runbooks
+  pea --role operator --tenant demo sbom
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -147,6 +151,28 @@ def build_parser() -> argparse.ArgumentParser:
     generate_cmd.add_argument('--spec', help='JSON object passed to the generator')
     export_cmd = sub.add_parser('audit-export', help='Export tenant audit events')
     export_cmd.add_argument('--format', choices=('json', 'csv'), default='json')
+
+    sub.add_parser('mcp-tools', help='List governed MCP-style tools')
+    approve_tool_cmd = sub.add_parser('mcp-approve', help='Issue an MCP approval token')
+    approve_tool_cmd.add_argument('tool')
+    approve_tool_cmd.add_argument('--arguments', help='JSON object matching the planned tool call')
+    approve_tool_cmd.add_argument('--ttl', type=int, default=300)
+    call_tool_cmd = sub.add_parser('mcp-call', help='Call a governed MCP-style tool')
+    call_tool_cmd.add_argument('tool')
+    call_tool_cmd.add_argument('--arguments', help='JSON object passed to the tool')
+    call_tool_cmd.add_argument('--token', help='Approval token for non-read-only tools')
+    ask_cmd = sub.add_parser('ask', help='Ask a deterministic tenant-scoped question')
+    ask_cmd.add_argument('question', nargs='+')
+    sub.add_parser('runbooks', help='List offline runbooks')
+    propose_cmd = sub.add_parser('propose', help='Propose an unexecuted remediation workflow')
+    propose_cmd.add_argument('--evidence', help='JSON evidence object')
+    sub.add_parser('marketplace', help='List plugin manifests')
+    install_plan_cmd = sub.add_parser('install-plan', help='Build an offline plugin install plan')
+    install_plan_cmd.add_argument('name')
+    sub.add_parser('modes', help='List deployment modes')
+    mode_cmd = sub.add_parser('mode', help='Render a deployment mode')
+    mode_cmd.add_argument('name')
+    sub.add_parser('sbom', help='Generate a CycloneDX-like SBOM')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -288,6 +314,37 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.generate_integration(args.kind, spec)
     if command == 'audit-export':
         return client.audit_export(args.format)
+    if command == 'mcp-tools':
+        return client.mcp_tools()
+    if command == 'mcp-approve':
+        arguments = json.loads(args.arguments) if args.arguments else {}
+        if not isinstance(arguments, dict):
+            raise ValueError('--arguments must be a JSON object')
+        return client.issue_mcp_approval(args.tool, arguments, ttl_seconds=args.ttl)
+    if command == 'mcp-call':
+        arguments = json.loads(args.arguments) if args.arguments else {}
+        if not isinstance(arguments, dict):
+            raise ValueError('--arguments must be a JSON object')
+        return client.call_mcp_tool(args.tool, arguments, approval_token=args.token)
+    if command == 'ask':
+        return client.ask(' '.join(args.question))
+    if command == 'runbooks':
+        return client.runbooks()
+    if command == 'propose':
+        evidence = json.loads(args.evidence) if args.evidence else {}
+        if not isinstance(evidence, dict):
+            raise ValueError('--evidence must be a JSON object')
+        return client.propose_remediation(evidence)
+    if command == 'marketplace':
+        return client.marketplace()
+    if command == 'install-plan':
+        return client.install_plan(args.name)
+    if command == 'modes':
+        return client.deployment_modes()
+    if command == 'mode':
+        return client.deployment_mode(args.name)
+    if command == 'sbom':
+        return client.sbom()
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -374,6 +431,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'workflow': ['id', 'name', 'status'],
         'workflow-status': ['id', 'name', 'status', 'steps_total', 'steps_completed'],
         'integrations': ['name', 'capability'],
+        'mcp-tools': ['name', 'permission', 'read_only', 'description'],
+        'runbooks': ['name', 'title', 'severity', 'estimated_monthly_usd'],
+        'marketplace': ['name', 'version', 'trust', 'enabled'],
+        'modes': ['name', 'description', 'deployment_ready'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

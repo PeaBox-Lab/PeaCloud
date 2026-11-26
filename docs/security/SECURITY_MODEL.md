@@ -1,4 +1,4 @@
-# Security Model — v0.22.0
+# Security Model — v0.23.0
 
 ## Trust boundaries
 
@@ -12,6 +12,8 @@
 - **API → workflows/catalog:** workflow and quota stores are tenant-scoped; `POST /api/catalog/request` renders an offline plan and can create a workflow but never provisions resources.
 - **API → audit export:** `GET /api/audit/export` (JSON or CSV) uses the same tenant filter and `audit:read` permission as the audit trail.
 - **Webhook → API:** signatures are checked against `PEACLOUD_WEBHOOK_SECRET` in constant time before the body is parsed; the secret is never logged.
+- **Client → MCP approval tokens:** tokens issued by `POST /api/mcp/approvals` are HMAC-signed with `PEACLOUD_APPROVAL_SECRET` and bound to tool, canonical arguments, tenant, subject and expiry. A token cannot be replayed with different arguments or by another principal.
+- **Client → marketplace/SBOM:** plugin manifests are validated and checksum-verified in constant time; install plans are offline proposals and never import entrypoints. The SBOM is generated deterministically from dependency manifests and contains no secrets.
 
 ## Authorization
 
@@ -34,11 +36,22 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Webhooks require `PEACLOUD_WEBHOOK_SECRET`: GitHub `X-Hub-Signature-256` HMAC-SHA256 and GitLab `X-Gitlab-Token` are compared in constant time; the shared secret is never logged or stored in event details. Bad signatures return 401 and an unconfigured secret returns 503.
 - Audit export remains tenant-scoped and requires `audit:read`; CSV output JSON-encodes nested `details`. The store is still in-memory, so a durable, hash-chained export is not yet available.
 
+## Governed agent security (Phase 5 core preview)
+
+- Endpoint permissions are checked server-side, and each MCP tool enforces its own permission: seven built-ins are read-only, while `create_workflow` requires `job:create` and an approval token. Custom tools require explicit registration.
+- Approval tokens are verified in constant time against `PEACLOUD_APPROVAL_SECRET`; they are bound to tool + canonical arguments + tenant + subject + expiry. Missing/invalid approval returns HTTP 428 with `detail` plus `requirements`; tool permission failures return 403.
+- `PEACLOUD_APPROVAL_SECRET` and `PEACLOUD_WEBHOOK_SECRET` are never logged, returned or stored in audit details. Empty approval secrets fall back to a random per-process value; multi-worker deployments must set a stable value.
+- `POST /api/ask` is deterministic and tenant-scoped; SQL, comments and semicolons are rejected. There is no LLM prompt injection surface and no network use.
+- Runbook and marketplace proposals are unexecuted (`approval_required: true`, `executed: false`), carry rollback metadata/cost previews and cannot apply changes. Plugin entrypoints are never imported or executed.
+- The SBOM is deterministic and contains only dependency metadata — no secrets, credentials or environment values.
+- There is no real LLM/RAG over org documents, no hosted BYOC tier, no signed releases and no SOC2 certification. This is not a production-readiness claim.
+
 ## Current limitations
 
 - The audit store is in-memory; durability and hash-chain verification are Phase 0 follow-ups.
 - No destructive cloud handlers are enabled. Any future write handler must provide provider operation IDs, idempotency, rollback and compensation.
 - Rate limiting is per-tenant and process-local; multi-replica enforcement requires shared Redis counters (Phase 0 follow-up).
+- Agent proposals are plans only; an approved real-apply path does not exist. Deployment modes beyond `local` are templates with documented gaps.
 - Secrets must never appear in job payloads, metadata, errors or audit details.
 
 ## Production checklist
@@ -49,3 +62,4 @@ Permissions are enforced server-side through `require_permission(...)`:
 4. `/api/metrics` and `/api/audit` restricted at the network edge as well as by permission.
 5. `PEACLOUD_WEBHOOK_SECRET` set and webhook ingress restricted; `PEACLOUD_QUOTAS` reviewed per tenant.
 6. Durable, hash-chained audit configured once it lands (JSON/CSV export today is from in-memory storage).
+7. `PEACLOUD_APPROVAL_SECRET` set to the same stable value for every API worker that may verify MCP approval tokens.
