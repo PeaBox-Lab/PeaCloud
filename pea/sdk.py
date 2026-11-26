@@ -293,3 +293,46 @@ class PeaCloudClient:
 
     def sbom(self) -> Dict[str, Any]:
         return self._request('GET', 'sbom')
+
+    def create_apply_plan(self, name: str, steps: List[Dict[str, Any]],
+                          context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return self._request(
+            'POST', 'apply/plans',
+            json_body={'name': name, 'steps': steps, 'context': context or {}},
+        )
+
+    def issue_apply_approval(self, plan_id: str, ttl_seconds: int = 300) -> Dict[str, Any]:
+        return self._request(
+            'POST', 'apply/approvals',
+            json_body={'plan_id': plan_id, 'ttl_seconds': ttl_seconds},
+        )
+
+    def approve_apply_plan(self, plan_id: str, approval_token: str,
+                           confirm: bool = False) -> Dict[str, Any]:
+        return self._request(
+            'POST', f'apply/plans/{plan_id}/approve',
+            json_body={'approval_token': approval_token, 'confirm': confirm},
+        )
+
+    def execute_apply_plan(self, plan_id: str, adapter: str = 'dry-run') -> Dict[str, Any]:
+        return self._request(
+            'POST', f'apply/plans/{plan_id}/execute', json_body={'adapter': adapter}
+        )
+
+    def apply_plan(self, plan_id: str) -> Dict[str, Any]:
+        return self._request('GET', f'apply/plans/{plan_id}')
+
+    def apply_plans(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'apply/plans')
+
+    def apply_adapters(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'apply/adapters')
+
+    def audit_chain(self) -> Dict[str, Any]:
+        return self._request('GET', 'audit/chain')
+
+    def verify_audit_chain(self) -> Dict[str, Any]:
+        return self._request('POST', 'audit/chain/verify', json_body={})
+
+    def export_audit_chain(self) -> Dict[str, Any]:
+        return self._request('GET', 'audit/chain/export')

@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import os
+import time
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -10,7 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from app import apply as apply_module
 from app import ask as ask_module
+from app import audit_chain
 from app import budgets as cost_budgets
 from app import catalog
 from app import cost as cost_module
@@ -40,7 +43,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.23.0'
+VERSION = '0.24.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -194,6 +197,50 @@ def audit_export(request: Request,
     raise HTTPException(400, "format must be 'json' or 'csv'")
 
 
+def _chained_audit(principal: Principal, action: str, resource: str,
+                   details: dict, request: Optional[Request] = None) -> None:
+    """Write both the normal audit trail and the hash-chained audit log."""
+    log_event(
+        user=principal.subject,
+        action=action,
+        resource=resource,
+        details=details,
+        tenant=principal.tenant,
+        request=request,
+    )
+    event = {
+        'timestamp': time.time(),
+        'user': principal.subject,
+        'action': action,
+        'resource': resource,
+        'details': details,
+        'tenant': principal.tenant,
+        'ip': request.client.host if request and request.client else None,
+    }
+    try:
+        audit_chain.append_event(event, principal.tenant)
+    except audit_chain.AuditChainError:
+        # The regular audit trail remains authoritative if the chain refuses an
+        # event (for example, a secret-like field slipped into details).
+        pass
+
+
+@app.get('/api/audit/chain')
+def audit_chain_get(principal: Principal = Depends(require_permission('audit:read'))):
+    return {'version': 1, 'algorithm': 'sha256',
+            'entries': audit_chain.chain.entries(principal.tenant)}
+
+
+@app.post('/api/audit/chain/verify')
+def audit_chain_verify(principal: Principal = Depends(require_permission('audit:read'))):
+    return audit_chain.verify_chain(principal.tenant)
+
+
+@app.get('/api/audit/chain/export')
+def audit_chain_export(principal: Principal = Depends(require_permission('audit:read'))):
+    return audit_chain.export_chain(principal.tenant)
+
+
 class QueryRequest(BaseModel):
     sql: str
     limit: int = 200
@@ -258,6 +305,26 @@ class RunbookProposeRequest(BaseModel):
 
 class MarketplaceInstallRequest(BaseModel):
     name: str
+
+
+class ApplyPlanRequest(BaseModel):
+    name: str
+    steps: list[dict] = []
+    context: dict = {}
+
+
+class ApplyApprovalRequest(BaseModel):
+    plan_id: str
+    ttl_seconds: int = 300
+
+
+class ApplyConfirmRequest(BaseModel):
+    approval_token: str
+    confirm: bool = False
+
+
+class ApplyExecuteRequest(BaseModel):
+    adapter: str = 'dry-run'
 
 
 @app.get('/api/resources')
@@ -680,6 +747,110 @@ def deployment_mode_render(name: str,
 @app.get('/api/sbom')
 def sbom_get(principal: Principal = Depends(require_permission('resources:read'))):
     return sbom.generate_sbom()
+
+
+@app.post('/api/apply/plans')
+def apply_plan_create(body: ApplyPlanRequest, request: Request,
+                      principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        plan = apply_module.create_plan(
+            principal.tenant, body.name, body.steps, body.context
+        )
+    except apply_module.ApplyError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(
+        principal, 'apply_plan_created', plan.id,
+        {'name': plan.name, 'steps': len(plan.steps), 'fingerprint': apply_module.plan_fingerprint(plan)},
+        request,
+    )
+    return plan.to_dict()
+
+
+@app.get('/api/apply/plans')
+def apply_plan_list(principal: Principal = Depends(require_permission('job:read'))):
+    return apply_module.list_plans(principal.tenant)
+
+
+@app.get('/api/apply/plans/{plan_id}')
+def apply_plan_get(plan_id: str,
+                   principal: Principal = Depends(require_permission('job:read'))):
+    try:
+        return apply_module.plan_status(plan_id, principal.tenant)
+    except apply_module.PlanNotFound as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post('/api/apply/approvals')
+def apply_approval_issue(body: ApplyApprovalRequest, request: Request,
+                         principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        token = apply_module.issue_apply_token(
+            body.plan_id, principal, ttl_seconds=body.ttl_seconds
+        )
+    except apply_module.PlanNotFound as exc:
+        raise HTTPException(404, str(exc))
+    except apply_module.ApplyError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(
+        principal, 'apply_approval_issued', body.plan_id,
+        {'tool': token.get('tool'), 'expires_at': token.get('expires_at')},
+        request,
+    )
+    return token
+
+
+@app.post('/api/apply/plans/{plan_id}/approve')
+def apply_plan_approve(plan_id: str, body: ApplyConfirmRequest, request: Request,
+                       principal: Principal = Depends(require_permission('job:create'))):
+    before = apply_module.apply_store.get(plan_id, principal.tenant)
+    fingerprint = apply_module.plan_fingerprint(before) if before else None
+    try:
+        plan = apply_module.approve_plan(
+            plan_id, principal, body.approval_token, confirm=body.confirm
+        )
+    except apply_module.PlanNotFound as exc:
+        raise HTTPException(404, str(exc))
+    except apply_module.ApplyApprovalRequired as exc:
+        raise HTTPException(428, {
+            'detail': str(exc), 'requirements': exc.requirements,
+        })
+    except apply_module.ApplyError as exc:
+        message = str(exc)
+        status = 403 if ('permission' in message or 'admin' in message) else 400
+        raise HTTPException(status, message)
+    _chained_audit(
+        principal, 'apply_plan_approved', plan_id,
+        {'status': plan['status'], 'fingerprint': fingerprint},
+        request,
+    )
+    return plan
+
+
+@app.post('/api/apply/plans/{plan_id}/execute')
+def apply_plan_execute(plan_id: str, body: ApplyExecuteRequest, request: Request,
+                       principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        result = apply_module.execute_plan(
+            plan_id, principal, adapter_name=body.adapter
+        )
+    except apply_module.PlanNotFound as exc:
+        raise HTTPException(404, str(exc))
+    except apply_module.ApplyError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(
+        principal, 'apply_plan_executed', plan_id,
+        {
+            'status': result['status'], 'adapter': result['adapter'],
+            'mutating': result['mutating'], 'fingerprint': result['fingerprint'],
+        },
+        request,
+    )
+    return result
+
+
+@app.get('/api/apply/adapters')
+def apply_adapters(principal: Principal = Depends(require_permission('job:read'))):
+    return apply_module.adapter_registry.list_adapters()
 
 
 @app.get('/api/handlers')

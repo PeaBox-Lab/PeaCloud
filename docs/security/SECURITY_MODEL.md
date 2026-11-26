@@ -1,4 +1,4 @@
-# Security Model — v0.23.0
+# Security Model — v0.24.0
 
 ## Trust boundaries
 
@@ -13,6 +13,8 @@
 - **API → audit export:** `GET /api/audit/export` (JSON or CSV) uses the same tenant filter and `audit:read` permission as the audit trail.
 - **Webhook → API:** signatures are checked against `PEACLOUD_WEBHOOK_SECRET` in constant time before the body is parsed; the secret is never logged.
 - **Client → MCP approval tokens:** tokens issued by `POST /api/mcp/approvals` are HMAC-signed with `PEACLOUD_APPROVAL_SECRET` and bound to tool, canonical arguments, tenant, subject and expiry. A token cannot be replayed with different arguments or by another principal.
+- **Client → apply plans:** plans are tenant-scoped and SHA-256 fingerprinted; approval tokens reuse the MCP HMAC machinery and are bound to `apply_plan`, exact plan id + fingerprint, tenant, subject and expiry. High/critical steps require `admin` and execution requires `confirm=true`; adapter choice is enforced server-side.
+- **Audit events → hash chain:** events append to a tenant-scoped SHA-256 chain with optional atomic file persistence. Verification detects tampering, secret-like fields are rejected, and chain reads/export require `audit:read` with tenant filtering.
 - **Client → marketplace/SBOM:** plugin manifests are validated and checksum-verified in constant time; install plans are offline proposals and never import entrypoints. The SBOM is generated deterministically from dependency manifests and contains no secrets.
 
 ## Authorization
@@ -28,13 +30,13 @@ Permissions are enforced server-side through `require_permission(...)`:
 
 ## Self-service security
 
-- **PeaCloud does not execute provider mutations.** Workflow steps dispatch to offline handlers; catalog requests only render plans; IaC generators emit commands/files for external execution.
+- **PeaCloud does not execute provider mutations.** Workflow steps dispatch to offline handlers; catalog requests only render plans; IaC generators emit commands/files for external execution. Phase 6 guarded apply adapters perform dry-run or in-memory local operations only; `provider-stub` refuses every plan.
 - The workflow store is tenant-scoped: list/get/status/approve/execute cannot observe or act on another tenant's workflows (404 on mismatch).
 - Approval gates block `approval_required` steps until `approve_step` records an approver; execution resumes from the gate. Workflow execution defaults to dry-run, and `approved: true` / `--apply` is honoured only when `principal.role == 'admin'` (`--live` only disables dry-run).
 - Failed steps trigger reverse-topological compensation from `rollback_kind`/`rollback_payload`; compensation uses the same offline executor.
 - Generated Argo CD specs set `syncPolicy.automated` off, so generated configuration never auto-syncs. Generated GitHub Actions/GitLab CI files quote spec inputs and never print secrets.
 - Webhooks require `PEACLOUD_WEBHOOK_SECRET`: GitHub `X-Hub-Signature-256` HMAC-SHA256 and GitLab `X-Gitlab-Token` are compared in constant time; the shared secret is never logged or stored in event details. Bad signatures return 401 and an unconfigured secret returns 503.
-- Audit export remains tenant-scoped and requires `audit:read`; CSV output JSON-encodes nested `details`. The store is still in-memory, so a durable, hash-chained export is not yet available.
+- Audit export remains tenant-scoped and requires `audit:read`; CSV output JSON-encodes nested `details`. The trail store is still in-memory; Phase 6 adds a separate hash-chained export with optional file persistence (see below).
 
 ## Governed agent security (Phase 5 core preview)
 
@@ -46,12 +48,23 @@ Permissions are enforced server-side through `require_permission(...)`:
 - The SBOM is deterministic and contains only dependency metadata — no secrets, credentials or environment values.
 - There is no real LLM/RAG over org documents, no hosted BYOC tier, no signed releases and no SOC2 certification. This is not a production-readiness claim.
 
+## Guarded apply security (Phase 6 core preview)
+
+- Step kinds are allowlisted with risk levels: `tag_resource` (low), `set_property`/`start`/`stop` (medium), `resize`/`scale` (high), `delete` (critical). Plans are tenant-scoped and carry a SHA-256 fingerprint.
+- A risk-based gate requires `admin` for high/critical steps; permission failures return HTTP 403, as in Phase 5.
+- Approval tokens reuse the MCP HMAC machinery (`PEACLOUD_APPROVAL_SECRET`) and are bound to `apply_plan`, the exact plan id + fingerprint, tenant, subject and expiry, so neither the plan nor the principal can be swapped. Missing/invalid approval or a missing `confirm=true` follows Phase 5 HTTP 428 with `detail` plus `requirements`.
+- `confirm=true` is mandatory for every apply plan, and mutating adapters are additionally gated by `PEACLOUD_ALLOW_APPLY` (default `false`).
+- `dry-run` is the default and has no side effects; `local-log` writes in-memory local records only; `provider-stub` always refuses. No network or provider SDK calls ship and no real provider mutations are performed.
+- A failed step rolls back previously applied steps in reverse order; apply events are emitted via `log_event`, and the audit chain rejects secret-like fields.
+- The tenant-scoped SHA-256 chain is optionally written atomically to `PEACLOUD_AUDIT_CHAIN_FILE`; verification detects tampering. This is not SOC2 certification or any other compliance certification, and it does not make the deployment production-ready.
+- There is still no real LLM/RAG, no hosted BYOC tier and no real provider apply adapter with credentials.
+
 ## Current limitations
 
-- The audit store is in-memory; durability and hash-chain verification are Phase 0 follow-ups.
-- No destructive cloud handlers are enabled. Any future write handler must provide provider operation IDs, idempotency, rollback and compensation.
+- The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
+- No destructive cloud handlers are enabled. Any future provider write adapter must provide provider operation IDs, idempotency, rollback and compensation.
 - Rate limiting is per-tenant and process-local; multi-replica enforcement requires shared Redis counters (Phase 0 follow-up).
-- Agent proposals are plans only; an approved real-apply path does not exist. Deployment modes beyond `local` are templates with documented gaps.
+- Agent proposals are plans only; the guarded apply path performs dry-run/local-log operations only and has no real provider adapter. Deployment modes beyond `local` are templates with documented gaps.
 - Secrets must never appear in job payloads, metadata, errors or audit details.
 
 ## Production checklist
@@ -61,5 +74,6 @@ Permissions are enforced server-side through `require_permission(...)`:
 3. Redis reachable from API and all workers.
 4. `/api/metrics` and `/api/audit` restricted at the network edge as well as by permission.
 5. `PEACLOUD_WEBHOOK_SECRET` set and webhook ingress restricted; `PEACLOUD_QUOTAS` reviewed per tenant.
-6. Durable, hash-chained audit configured once it lands (JSON/CSV export today is from in-memory storage).
-7. `PEACLOUD_APPROVAL_SECRET` set to the same stable value for every API worker that may verify MCP approval tokens.
+6. Set `PEACLOUD_AUDIT_CHAIN_FILE` to a backed-up path if chain durability is needed, and run `POST /api/audit/chain/verify` (or `pea audit-chain-verify`) in CI; JSON/CSV export from the base in-memory store is unchanged.
+7. `PEACLOUD_APPROVAL_SECRET` set to the same stable value for every API worker that may verify MCP and apply approval tokens.
+8. Keep `PEACLOUD_ALLOW_APPLY=false` until a real provider adapter exists; use `dry-run` for previews and prefer `provider-stub` where no mutation is intended.

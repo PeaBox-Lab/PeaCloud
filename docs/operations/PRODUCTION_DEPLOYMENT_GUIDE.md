@@ -1,4 +1,4 @@
-# Deployment Guide — v0.23.0
+# Deployment Guide — v0.24.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 
@@ -25,18 +25,27 @@ Compose starts Redis, API, workers and the Vite GUI. `PEACLOUD_DEV_MODE=true` is
 
 - Set `PEACLOUD_WEBHOOK_SECRET` to a strong shared secret before accepting `POST /api/webhooks/{provider}?tenant=...`; the endpoint returns HTTP 503 until it is configured. GitHub sends `X-Hub-Signature-256` (HMAC-SHA256 over the raw body), GitLab sends `X-Gitlab-Token`; verification is constant-time and the secret is never logged. Terminate TLS and restrict webhook ingress at the proxy.
 - Set `PEACLOUD_QUOTAS` to a JSON array of tenant limits, for example `[{"tenant":"demo","max_environments":5,"max_monthly_usd":200}]`. Requests that exceed the quota are rejected without creating a workflow.
-- Catalog templates and workflow approvals are offline/dry-run: plan → approve → execute (dry-run default), with `approved`/`--live` accepted only from `admin`. Generated CI files queue reviewed work and generated Argo CD specs keep automated sync disabled. PeaCloud does not execute provider mutations; an explicit, approved apply path is future work. Do not treat these surfaces as production writes.
+- Catalog templates and workflow approvals are offline/dry-run: plan → approve → execute (dry-run default), with `approved`/`--live` accepted only from `admin`. Generated CI files queue reviewed work and generated Argo CD specs keep automated sync disabled. PeaCloud does not execute provider mutations; Phase 6's guarded apply path is adapter-gated to dry-run/local records only. Do not treat these surfaces as production writes.
 
 ## Governed agent surface (Phase 5 core preview)
 
 The MCP tools, ask, runbook and marketplace endpoints are deterministic and offline — no LLM/RAG, no network calls and no provider writes. All MCP tools are read-only except allowlisted `create_workflow`, which needs `job:create` plus a valid approval token; missing/invalid approval returns HTTP 428. Runbook and plugin install proposals are unexecuted plans. Only the `local` deployment mode is `deployment_ready`; `byoc`, `hosted` and `msp` are roadmap/template-only with documented gaps. This is a preview, not a production-readiness claim.
 
+## Guarded apply and audit chain (Phase 6 core preview)
+
+- Keep `PEACLOUD_ALLOW_APPLY=false` (the default) until a real, credentialed provider adapter exists. It is the gate for mutating adapters and does not replace plan approval, the `admin` requirement for `resize`/`scale`/`delete` (and other high/critical steps), or explicit `confirm=true`.
+- Adapters: `dry-run` is the default and has no side effects; `local-log` records only in-memory local records and requires approval, `confirm=true` and `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK calls ship, so configure no provider credentials for apply.
+- Set `PEACLOUD_APPROVAL_SECRET` to the same stable value on every API worker that verifies apply approval tokens; tokens are bound to the exact plan id + fingerprint, tenant, subject and expiry. Empty values generate per-process random secrets.
+- `PEACLOUD_AUDIT_CHAIN_FILE` is optional: when set, the tenant-scoped SHA-256 chain is atomically written to that path; when unset, it is in-memory only. Place the file on persistent storage with restrictive permissions and include it in backups alongside a documented restore test. Rotate/verify backups independently of the base in-memory audit trail, which is unchanged.
+- Run chain verification in CI after each deployment or restore: `python -m pea --role auditor --tenant demo audit-chain-verify` (or `POST /api/audit/chain/verify`). Export with `GET /api/audit/chain/export` / `pea audit-chain`. Verification detects tampering and secret-like fields are rejected; it is not a compliance certification.
+- Failed apply steps roll back previously applied steps in reverse order and emit events via `log_event`. This is still a preview with no real provider writes.
+
 ## Known gaps before internet exposure
 
-- Audit is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable, and hash-chained export remains pending.
+- The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
 - Rate-limit counters are process-local; use shared Redis counters for multi-replica deployments.
 - No SSO/SAML/SCIM or external secret manager integration yet. Quota policies are config-only (`PEACLOUD_QUOTAS`).
-- No destructive cloud operations are enabled; self-service execution cannot apply to a provider.
+- No real provider apply adapter exists: `dry-run` has no side effects, `local-log` records locally only and `provider-stub` refuses. Self-service execution still cannot apply to a provider.
 - No hosted BYOC tier or MSP operations; those deployment modes are templates only. No high-availability (HA) topology is defined.
 - No real LLM/RAG over org documents; agent answers and proposals are deterministic/offline.
 - No signed releases, SBOM signing or SOC2-ready controls/certification.

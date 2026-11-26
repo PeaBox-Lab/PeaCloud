@@ -69,6 +69,7 @@ const NAV = [
   ['Cost', Wallet, 'resources:read'],
   ['Self-service', Boxes, 'resources:read'],
   ['Agent', Bot, 'resources:read'],
+  ['Apply', ShieldCheck, 'job:create'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
@@ -130,6 +131,15 @@ function App() {
   const [modeName, setModeName] = useState('local');
   const [modeDetail, setModeDetail] = useState<any>(null);
   const [sbom, setSbom] = useState<any>(null);
+  const [applyPlans, setApplyPlans] = useState<any[]>([]);
+  const [applyName, setApplyName] = useState('rotate-tags');
+  const [applySteps, setApplySteps] = useState('[{"id":"s1","kind":"tag_resource","target":"vm-1","payload":{"owner":"api"}}]');
+  const [applyContext, setApplyContext] = useState('{}');
+  const [applyAdapters, setApplyAdapters] = useState<any[]>([]);
+  const [applyAdapter, setApplyAdapter] = useState('dry-run');
+  const [applyToken, setApplyToken] = useState('');
+  const [applyResult, setApplyResult] = useState<any>(null);
+  const [chainStatus, setChainStatus] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -426,6 +436,74 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadApply() {
+    try {
+      const [plans, adapters] = await Promise.all([
+        api('/api/apply/plans'),
+        api('/api/apply/adapters')
+      ]);
+      setApplyPlans(plans || []);
+      setApplyAdapters(adapters || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function createApplyPlan() {
+    try {
+      const steps = JSON.parse(applySteps || '[]');
+      const context = JSON.parse(applyContext || '{}');
+      const plan = await api('/api/apply/plans', {
+        method: 'POST',
+        body: JSON.stringify({ name: applyName, steps, context })
+      });
+      setApplyResult(plan);
+      notify(`Created plan ${plan.id} (planned, not executed)`);
+      await loadApply();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function requestApplyApproval(planId: string) {
+    try {
+      const approval = await api('/api/apply/approvals', {
+        method: 'POST',
+        body: JSON.stringify({ plan_id: planId })
+      });
+      setApplyToken(approval.token);
+      notify('Approval token issued for this exact plan');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function confirmApplyPlan(planId: string) {
+    try {
+      const plan = await api(`/api/apply/plans/${encodeURIComponent(planId)}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ approval_token: applyToken, confirm: true })
+      });
+      setApplyResult(plan);
+      notify(`Approved plan ${planId}`);
+      await loadApply();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function executeApplyPlan(planId: string) {
+    try {
+      const result = await api(`/api/apply/plans/${encodeURIComponent(planId)}/execute`, {
+        method: 'POST',
+        body: JSON.stringify({ adapter: applyAdapter })
+      });
+      setApplyResult(result);
+      notify(`Execution finished: ${result.status}`);
+      await loadApply();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function verifyChain() {
+    try {
+      setChainStatus(await api('/api/audit/chain/verify', { method: 'POST', body: '{}' }));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -458,7 +536,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.23.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.24.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -876,6 +954,58 @@ function App() {
           </section>
         )}
 
+        {page === 'Apply' && (
+          <section>
+            <div className="title">
+              <h2>Guarded apply path</h2>
+              <button onClick={loadApply}><RefreshCw size={15} /> Load</button>
+            </div>
+            <p className="hint">Plans are tenant-scoped and dry-run by default. Approval tokens bind the exact plan fingerprint. No provider mutation adapter is shipped.</p>
+
+            <h3>Create a change plan</h3>
+            <div className="enqueue-row">
+              <input value={applyName} onChange={(e) => setApplyName(e.target.value)} aria-label="Plan name" placeholder="Plan name" />
+              <select aria-label="Apply adapter" value={applyAdapter} onChange={(e) => setApplyAdapter(e.target.value)}>
+                {applyAdapters.map((adapter) => (
+                  <option key={adapter.name} value={adapter.name}>{adapter.name}{adapter.mutating ? ' (mutating)' : ''}</option>
+                ))}
+              </select>
+            </div>
+            <textarea className="sql-input" value={applySteps} onChange={(e) => setApplySteps(e.target.value)} rows={4} spellCheck={false} aria-label="Apply steps JSON" />
+            <textarea className="sql-input" value={applyContext} onChange={(e) => setApplyContext(e.target.value)} rows={2} spellCheck={false} aria-label="Apply context JSON" />
+            <div className="actions">
+              {can('job:create') && <button onClick={createApplyPlan}><Play size={15} /> Create plan</button>}
+            </div>
+
+            <h3>Plans</h3>
+            <table className="data-table">
+              <thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Steps</th><th></th></tr></thead>
+              <tbody>
+                {applyPlans.map((plan) => (
+                  <tr key={plan.id}>
+                    <td className="details">{plan.id}</td>
+                    <td>{plan.name}</td>
+                    <td><i className={plan.status}>{plan.status}</i></td>
+                    <td>{(plan.steps || []).length}</td>
+                    <td className="actions">
+                      {plan.status === 'planned' && (
+                        <>
+                          <button onClick={() => requestApplyApproval(plan.id)}><KeyRound size={14} /> Token</button>
+                          <button onClick={() => confirmApplyPlan(plan.id)} disabled={!applyToken}><ShieldCheck size={14} /> Approve</button>
+                        </>
+                      )}
+                      {plan.status === 'approved' && (
+                        <button onClick={() => executeApplyPlan(plan.id)}><Play size={14} /> Execute ({applyAdapter})</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {applyResult && <pre className="details">{JSON.stringify(applyResult, null, 2)}</pre>}
+          </section>
+        )}
+
         {page === 'Query' && (
           <section>
             <div className="title"><h2>Read-only SQL console</h2><button onClick={loadQueryExamples}><RefreshCw size={15} /> Load examples</button></div>
@@ -978,8 +1108,14 @@ function App() {
                   <span className="actions">
                     <button onClick={loadAudit}><RefreshCw size={15} /> Load audit</button>
                     <button onClick={exportAuditCsv}><Download size={15} /> Export CSV</button>
+                    <button onClick={verifyChain}><ShieldCheck size={15} /> Verify chain</button>
                   </span>
                 </div>
+                {chainStatus && (
+                  <p className="hint">
+                    Hash chain: <b>{chainStatus.valid ? 'valid' : 'INVALID'}</b> · {chainStatus.count} entries · head {String(chainStatus.head || '').slice(0, 16)}
+                  </p>
+                )}
                 <table>
                   <thead><tr><th>Time</th><th>User</th><th>Tenant</th><th>Action</th><th>Resource</th><th>Details</th></tr></thead>
                   <tbody>
@@ -1010,7 +1146,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.23.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.24.0</b></p>
           </section>
         )}
       </main>

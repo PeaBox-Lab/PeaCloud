@@ -1,8 +1,8 @@
-# PeaCloud v0.23.0 — Developer Preview
+# PeaCloud v0.24.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, a CLI and a Python SDK.
 
-> **Status:** Phase 5 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows and agent proposals run offline/dry-run by default.
+> **Status:** Phase 6 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. The hash-chained audit export is not a compliance certification.
 
 ## Quick start (Docker)
 
@@ -36,7 +36,7 @@ For real costs, point `PEACLOUD_COST_FILE` at a FOCUS-style JSON array or JSONL 
 
 Self-service quotas come from `PEACLOUD_QUOTAS` (JSON array, e.g. `[{"tenant":"demo","max_environments":5,"max_monthly_usd":200}]`). `PEACLOUD_WEBHOOK_SECRET` is the shared secret used to verify GitHub HMAC-SHA256 and GitLab token webhooks; it must be set before the webhook endpoint will accept requests, and it is never logged. See `.env.example` for both.
 
-`PEACLOUD_APPROVAL_SECRET` signs MCP approval tokens. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. The secret is never logged. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`).
+`PEACLOUD_APPROVAL_SECRET` signs MCP and apply approval tokens. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. The secret is never logged. `PEACLOUD_ALLOW_APPLY` (default `false`) gates mutating apply adapters and must be combined with explicit approval and `confirm=true`; leave it false until a real adapter exists. `PEACLOUD_AUDIT_CHAIN_FILE` optionally persists the hash-chained audit export to a path; when unset the chain is in-memory only. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`).
 
 ## Authentication
 
@@ -103,6 +103,20 @@ python -m pea --role operator --tenant demo mode local
 python -m pea --role operator --tenant demo sbom
 ```
 
+```bash
+# guarded apply and audit chain (Phase 6 core preview)
+python -m pea --role operator --tenant demo apply-plan tag-idle \
+  --steps '[{"kind":"tag_resource"}]' --context '{"reason":"weekly cleanup"}'
+python -m pea --role operator --tenant demo apply-approve PLAN_ID --ttl 300
+python -m pea --role operator --tenant demo apply-confirm PLAN_ID --token TOKEN
+python -m pea --role operator --tenant demo apply-execute PLAN_ID --adapter dry-run
+python -m pea --role operator --tenant demo apply-status PLAN_ID
+python -m pea --role operator --tenant demo apply-plans
+python -m pea --role operator --tenant demo apply-adapters
+python -m pea --role auditor --tenant demo audit-chain
+python -m pea --role auditor --tenant demo audit-chain-verify
+```
+
 ```python
 from pea import PeaCloudClient
 
@@ -158,7 +172,7 @@ Broken plugins are reported and skipped; they never crash a worker.
 - **Integrations:** offline generators for GitHub Actions / GitLab CI (`plan → approval → queued apply`), allow-listed Terraform/OpenTofu `plan`/`show`, validated Pulumi preview, an Argo CD spec with automated sync disabled and a minimal Kubernetes Deployment. GitHub HMAC-SHA256 and GitLab token webhooks are verified with `PEACLOUD_WEBHOOK_SECRET` and normalized to a small event summary.
 - **SDK:** `audit_export`, `catalog_templates`, `request_environment`, `workflows`, `create_workflow`, `workflow`, `workflow_status`, `approve_step`, `execute_workflow`, `integrations` and `generate_integration`.
 
-These are planning/approval surfaces only. A real apply path with explicit approval does not exist yet.
+These are planning/approval surfaces only. Phase 6 adds a guarded apply framework for allowlisted local operations (see below), but there is still no real provider apply path.
 
 ## Governed agent surface
 
@@ -171,6 +185,15 @@ Phase 5 core is deterministic and offline — there is no LLM, no RAG, no networ
 - **Deployment modes and SBOM:** `local`, `byoc`, `hosted` and `msp` templates; only `local` is deployment-ready, the rest are roadmap/template-only with documented gaps. The CycloneDX-like SBOM is generated deterministically from requirements and the frontend lockfile.
 
 A frontend Agent page exposes these surfaces; no hosted BYOC tier, signed releases or SOC2 certification exist.
+
+## Guarded apply path
+
+Tenant-scoped plans and a durable hash-chained audit export; not a provider write path.
+
+- **Plan:** `POST /api/apply/plans` accepts `{name, steps, context}`. Step kinds are allowlisted: `tag_resource` (low), `set_property`/`start`/`stop` (medium), `resize`/`scale` (high), `delete` (critical). The plan carries a SHA-256 fingerprint of its exact contents.
+- **Approve:** `POST /api/apply/approvals` issues an HMAC token signed with `PEACLOUD_APPROVAL_SECRET`, bound to `apply_plan`, the exact plan id + fingerprint, tenant, subject and expiry. `POST /api/apply/plans/{plan_id}/approve` requires that token and `confirm=true`; high/critical steps also require the `admin` role.
+- **Execute:** `POST /api/apply/plans/{plan_id}/execute` selects an adapter. `dry-run` (default) has no side effects; `local-log` writes in-memory local records only and needs approval, `confirm=true` and `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and performs no network/provider SDK calls. Failed steps roll back earlier ones in reverse order, and events are emitted via `log_event`.
+- **Audit chain:** `GET /api/audit/chain`, `POST /api/audit/chain/verify` and `GET /api/audit/chain/export` expose a tenant-scoped SHA-256 chain, optionally persisted via `PEACLOUD_AUDIT_CHAIN_FILE`. Verification detects tampering and secret-like fields are rejected. This is not a compliance certification.
 
 ## API overview
 
@@ -225,12 +248,22 @@ A frontend Agent page exposes these surfaces; no hosted BYOC tier, signed releas
 | GET | `/api/deployment-modes` | `resources:read` |
 | GET | `/api/deployment-modes/{name}` | `resources:read` |
 | GET | `/api/sbom` | `resources:read` |
+| POST | `/api/apply/plans` | `job:create` |
+| POST | `/api/apply/approvals` | `job:create` |
+| POST | `/api/apply/plans/{plan_id}/approve` | `job:create` |
+| POST | `/api/apply/plans/{plan_id}/execute` | `job:create` |
+| GET | `/api/apply/plans/{plan_id}` | `job:read` |
+| GET | `/api/apply/plans` | `job:read` |
+| GET | `/api/apply/adapters` | `job:read` |
+| GET | `/api/audit/chain` | `audit:read` |
+| POST | `/api/audit/chain/verify` | `audit:read` |
+| GET | `/api/audit/chain/export` | `audit:read` |
 
 Jobs support `priority` (`low`/`normal`/`high`), `metadata`, `max_attempts` (1–10), idempotency keys, retry backoff, cancellation, and a dead-letter queue.
 
 ## Roadmap
 
-The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI.
+The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit.
 
 ## License
 

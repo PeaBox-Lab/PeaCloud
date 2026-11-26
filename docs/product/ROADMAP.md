@@ -19,7 +19,7 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 - [x] Redis in Compose, `.env.example`, pinned frontend deps, lockfile, TypeScript config.
 - [x] CI runs frontend typecheck/build and validates Compose.
 - [x] Docs reconciled; one roadmap; stale guides marked historical.
-- [ ] Durable audit store with hash-chain export.
+- [x] Hash-chained audit export with optional file persistence (Phase 6); the base audit trail remains in-memory.
 - [ ] Recognition/restore of deleted Postgres/RLS scaffolding from `fd1cd9e^`.
 
 **Exit criteria:** fresh clone → `docker compose up --build` → select a role → enqueue a job → see retries/dead-letter → export tenant-scoped audit; all tests and builds green.
@@ -65,10 +65,10 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 - [x] Offline tenant-scoped workflow DAG engine with approval gates, resume, dependency skips, rollback/compensation and dry-run default.
 - [x] Service catalog with `preview-env`, `sandbox` and `cost-review` templates, recursive `{input.*}` rendering and `PEACLOUD_QUOTAS` checks. Plans and workflows only; nothing is provisioned.
 - [x] Offline GitHub Actions, GitLab CI, Terraform/OpenTofu, Pulumi, Argo CD and Kubernetes generators, signed GitHub/GitLab webhooks and tenant-scoped JSON/CSV audit export.
-- [ ] Real plan → approve → apply path with an explicit approved apply step. PeaCloud performs no provider mutations today.
+- [x] Guarded plan → approve → confirm → execute path for allowlisted local operations (Phase 6); no real provider mutations.
 - [ ] Preview environment delivered in under 10 minutes against a real provider with guardrails.
 - [ ] SSO/SAML/SCIM.
-- [ ] External audit export beyond JSON/CSV (durable, hash-chained).
+- [x] Hash-chained, tenant-scoped JSON audit export with tamper verification (Phase 6).
 
 **Exit:** developer self-services a preview environment in under 10 minutes with guardrails; the unchecked items above remain external, and no production-readiness claim is made.
 
@@ -83,10 +83,29 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 - [ ] High availability (HA).
 - [ ] Signed releases (including SBOM signing).
 - [ ] SOC2-ready controls.
-- [ ] Agent-proposed costed remediation with a real apply path and explicit human approval.
+- [x] Guarded apply plans with explicit human approval and confirmation for local operations (Phase 6); a real apply path for agent-proposed remediation remains open.
 - [ ] Three design partners in production.
 
-**Exit:** v0.23.0 delivers a governed, deterministic offline preview with unexecuted costed plans; real LLM/RAG, hosted BYOC/MSP, HA, signed releases, SOC2-ready controls, real apply approval and three design partners in production remain open. No production-readiness claim is made.
+**Exit:** v0.23.0 delivered a governed, deterministic offline preview with unexecuted costed plans; real LLM/RAG, hosted BYOC/MSP, HA, signed releases, SOC2-ready controls, real provider apply adapters and three design partners in production remain open. No production-readiness claim is made.
+
+## Phase 6 — Guarded apply and durable audit (v0.24.0, core shipped)
+
+**Goal:** a reviewable, reversible apply path for local operations plus a verifiable audit chain, with no provider writes.
+
+- [x] Tenant-scoped change plans with SHA-256 fingerprints and allowlisted step kinds (`tag_resource` low; `set_property`/`start`/`stop` medium; `resize`/`scale` high; `delete` critical).
+- [x] Approval tokens reusing the MCP HMAC machinery (`PEACLOUD_APPROVAL_SECRET`), bound to `apply_plan`, exact plan id + fingerprint, tenant, subject and expiry; high/critical steps require `admin` and `confirm=true` is mandatory.
+- [x] Adapters: `dry-run` default (no side effects), `local-log` (in-memory local records only, gated by `PEACLOUD_ALLOW_APPLY=true`) and `provider-stub` (always refuses, no network). Failed steps roll back in reverse order and events are emitted via `log_event`.
+- [x] Tenant-scoped SHA-256 hash chain with optional atomic file persistence (`PEACLOUD_AUDIT_CHAIN_FILE`), tamper verification, JSON export and secret-field rejection; not a compliance certification.
+- [x] API endpoints, SDK methods, CLI commands and a frontend Apply page with audit-chain verification.
+- [ ] Real provider apply adapters with credentials and idempotency.
+- [ ] SSO/SAML/SCIM.
+- [ ] High availability (HA).
+- [ ] Signed releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Third-party compliance audit.
+- [ ] Three design partners in production.
+
+**Exit:** criteria remain open — the shipped core performs dry-run/in-memory local operations only, with no real provider mutations, network/provider SDK calls, compliance certification or production-readiness claim. All unchecked items above are required before exit.
 
 ## Anti-goals
 

@@ -88,6 +88,16 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | GET | `/api/deployment-modes` | `resources:read` | local/byoc/hosted/msp configuration templates |
 | GET | `/api/deployment-modes/{name}` | `resources:read` | One mode template with readiness gaps |
 | GET | `/api/sbom` | `resources:read` | Deterministic CycloneDX-like SBOM |
+| POST | `/api/apply/plans` | `job:create` | Create a tenant-scoped change plan with a SHA-256 fingerprint |
+| POST | `/api/apply/approvals` | `job:create` | Issue an HMAC approval token for `{plan_id, ttl_seconds}` |
+| POST | `/api/apply/plans/{plan_id}/approve` | `job:create` | Approve a plan with `{approval_token, confirm}` |
+| POST | `/api/apply/plans/{plan_id}/execute` | `job:create` | Execute an approved plan with `{adapter}` |
+| GET | `/api/apply/plans/{plan_id}` | `job:read` | One apply plan |
+| GET | `/api/apply/plans` | `job:read` | Tenant-filtered apply plans |
+| GET | `/api/apply/adapters` | `job:read` | Available apply adapters and safety notes |
+| GET | `/api/audit/chain` | `audit:read` | Tenant-scoped hash chain and events |
+| POST | `/api/audit/chain/verify` | `audit:read` | Verify chain integrity and detect tampering |
+| GET | `/api/audit/chain/export` | `audit:read` | Export the verified chain as JSON |
 
 ### Enqueue parameters
 
@@ -160,9 +170,18 @@ Deterministic and offline throughout: no LLM, no RAG, no network calls and no pr
 - **Unexecuted proposals:** `POST /api/runbooks/propose` and `POST /api/marketplace/install-plan` return plans with `approval_required: true` and `executed: false`; runbook plans carry a deterministic cost preview and rollback metadata. Plugin entrypoints are never imported or executed.
 - **Deployment templates:** only `local` is `deployment_ready`; `byoc`, `hosted` and `msp` are roadmap/template-only with explicit gaps.
 
+### Guarded apply and audit chain (Phase 6 core preview)
+
+A tenant-scoped plan/approve/confirm/execute flow; no network or provider SDK calls ship and no real provider mutations are performed.
+
+1. **Plan:** `POST /api/apply/plans` takes `{"name":"...","steps":[{"kind":"tag_resource"}],"context":{}}`. Step kinds are allowlisted with risk levels: `tag_resource` (low), `set_property`/`start`/`stop` (medium), `resize`/`scale` (high), `delete` (critical). The response includes a SHA-256 fingerprint of the exact plan. `GET /api/apply/plans/{plan_id}` and `GET /api/apply/plans` read tenant-scoped plans; `GET /api/apply/adapters` lists adapters.
+2. **Approve:** `POST /api/apply/approvals` takes `{"plan_id":"...","ttl_seconds":300}` and returns approval-token metadata. The HMAC token uses `PEACLOUD_APPROVAL_SECRET` and is bound to tool `apply_plan`, the exact plan id + fingerprint, tenant, subject and expiry. `POST /api/apply/plans/{plan_id}/approve` takes `{"approval_token":"...","confirm":true}`; `confirm=true` is mandatory and high/critical steps also require the `admin` role. As in Phase 5, a missing/invalid or mismatched token and a missing `confirm` follow HTTP 428 with `detail` plus `requirements`; permission failures (including a non-admin on high/critical steps) return HTTP 403.
+3. **Execute:** `POST /api/apply/plans/{plan_id}/execute` takes `{"adapter":"dry-run"}`. `dry-run` is the default and has no side effects. `local-log` writes in-memory local records only and requires approval, `confirm=true` and `PEACLOUD_ALLOW_APPLY=true` (default `false`); otherwise it is refused. `provider-stub` always refuses and makes no network calls. If a step fails, already-applied steps are rolled back in reverse order; events are emitted through `log_event`.
+4. **Audit chain:** `GET /api/audit/chain` returns the tenant's SHA-256 hash chain; `POST /api/audit/chain/verify` checks links and detects tampering; `GET /api/audit/chain/export` returns a JSON export. The chain is optionally persisted to `PEACLOUD_AUDIT_CHAIN_FILE` (atomically written; in-memory when unset) and rejects secret-like fields. Verification is an integrity check, not a compliance certification.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–5); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode` and `sbom`:
+Everything above is available through the `pea` CLI (Phases 1–6); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain` and `export_audit_chain`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -198,6 +217,15 @@ python -m pea --role operator --tenant demo install-plan demo-header-plugin
 python -m pea --role operator --tenant demo modes
 python -m pea --role operator --tenant demo mode local
 python -m pea --role operator --tenant demo sbom
+python -m pea --role operator --tenant demo apply-plan tag-idle --steps '[{"kind":"tag_resource"}]' --context '{"reason":"cleanup"}'
+python -m pea --role operator --tenant demo apply-approve PLAN_ID --ttl 300
+python -m pea --role operator --tenant demo apply-confirm PLAN_ID --token TOKEN
+python -m pea --role operator --tenant demo apply-execute PLAN_ID --adapter dry-run
+python -m pea --role operator --tenant demo apply-status PLAN_ID
+python -m pea --role operator --tenant demo apply-plans
+python -m pea --role operator --tenant demo apply-adapters
+python -m pea --role auditor --tenant demo audit-chain
+python -m pea --role auditor --tenant demo audit-chain-verify
 python -m pea --json metrics
 ```
 

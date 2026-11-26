@@ -30,6 +30,9 @@ EPILOG = """examples:
   pea --role operator --tenant demo ask "what did we spend by team?"
   pea --role operator --tenant demo runbooks
   pea --role operator --tenant demo sbom
+  pea --role operator --tenant demo apply-adapters
+  pea --role operator --tenant demo apply-plan rotate-tags --steps '[{"id":"s1","kind":"tag_resource","target":"vm-1","payload":{"owner":"api"}}]'
+  pea --role admin --tenant demo audit-chain-verify
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -173,6 +176,27 @@ def build_parser() -> argparse.ArgumentParser:
     mode_cmd = sub.add_parser('mode', help='Render a deployment mode')
     mode_cmd.add_argument('name')
     sub.add_parser('sbom', help='Generate a CycloneDX-like SBOM')
+
+    apply_plan_cmd = sub.add_parser('apply-plan', help='Create a guarded change plan')
+    apply_plan_cmd.add_argument('name')
+    apply_plan_cmd.add_argument('--steps', required=True, help='JSON array of step objects')
+    apply_plan_cmd.add_argument('--context', help='JSON object of plan context')
+    apply_approve_cmd = sub.add_parser('apply-approve', help='Issue an apply approval token')
+    apply_approve_cmd.add_argument('plan_id')
+    apply_approve_cmd.add_argument('--ttl', type=int, default=300)
+    apply_confirm_cmd = sub.add_parser('apply-confirm', help='Approve a plan with explicit confirm')
+    apply_confirm_cmd.add_argument('plan_id')
+    apply_confirm_cmd.add_argument('--token', required=True)
+    apply_execute_cmd = sub.add_parser('apply-execute', help='Execute an approved plan (dry-run default)')
+    apply_execute_cmd.add_argument('plan_id')
+    apply_execute_cmd.add_argument('--adapter', default='dry-run',
+                                   choices=('dry-run', 'local-log', 'provider-stub'))
+    apply_status_cmd = sub.add_parser('apply-status', help='Show one change plan')
+    apply_status_cmd.add_argument('plan_id')
+    sub.add_parser('apply-plans', help='List tenant change plans')
+    sub.add_parser('apply-adapters', help='List apply adapters')
+    sub.add_parser('audit-chain', help='Show the hash-chained audit log')
+    sub.add_parser('audit-chain-verify', help='Verify the audit hash chain')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -345,6 +369,30 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.deployment_mode(args.name)
     if command == 'sbom':
         return client.sbom()
+    if command == 'apply-plan':
+        steps = json.loads(args.steps)
+        if not isinstance(steps, list):
+            raise ValueError('--steps must be a JSON array')
+        context = json.loads(args.context) if args.context else {}
+        if not isinstance(context, dict):
+            raise ValueError('--context must be a JSON object')
+        return client.create_apply_plan(args.name, steps, context)
+    if command == 'apply-approve':
+        return client.issue_apply_approval(args.plan_id, ttl_seconds=args.ttl)
+    if command == 'apply-confirm':
+        return client.approve_apply_plan(args.plan_id, args.token, confirm=True)
+    if command == 'apply-execute':
+        return client.execute_apply_plan(args.plan_id, adapter=args.adapter)
+    if command == 'apply-status':
+        return client.apply_plan(args.plan_id)
+    if command == 'apply-plans':
+        return client.apply_plans()
+    if command == 'apply-adapters':
+        return client.apply_adapters()
+    if command == 'audit-chain':
+        return client.audit_chain()
+    if command == 'audit-chain-verify':
+        return client.verify_audit_chain()
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -435,6 +483,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'runbooks': ['name', 'title', 'severity', 'estimated_monthly_usd'],
         'marketplace': ['name', 'version', 'trust', 'enabled'],
         'modes': ['name', 'description', 'deployment_ready'],
+        'apply-plans': ['id', 'name', 'tenant', 'status'],
+        'apply-adapters': ['name', 'mutating', 'description'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

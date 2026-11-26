@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.24.0 — Phase 6 core preview: guarded apply and hash-chained audit
+
+- Added `app/apply.py`: tenant-scoped change plans with SHA-256 fingerprints and allowlisted step kinds (`tag_resource` low; `set_property`/`start`/`stop` medium; `resize`/`scale` high; `delete` critical). High/critical steps require `admin`; execution requires explicit `confirm=true`. Approval reuses the `app/mcp.py` HMAC token machinery (`PEACLOUD_APPROVAL_SECRET`), bound to tool `apply_plan`, exact plan id + fingerprint, tenant, subject and expiry. Failed steps roll back previously applied steps in reverse order; events are emitted via `log_event`.
+- Added built-in adapters: `dry-run` (default, no side effects), `local-log` (in-memory local records only, gated by `PEACLOUD_ALLOW_APPLY=true` in addition to approval and confirm) and `provider-stub` (always refuses; no network). No network or provider SDK calls ship, and no real provider mutations are performed.
+- Added `app/audit_chain.py`: tenant-scoped SHA-256 hash chain over audit events with optional atomically written file persistence, tamper verification, JSON export and rejection of secret-like fields. It is not a compliance certification.
+- Added 10 API endpoints (`/api/apply/plans`, `/api/apply/approvals`, `/api/apply/plans/{plan_id}/approve`, `/api/apply/plans/{plan_id}/execute`, `/api/apply/plans/{plan_id}`, `/api/apply/plans`, `/api/apply/adapters`, `/api/audit/chain`, `/api/audit/chain/verify`, `/api/audit/chain/export`), matching SDK methods (`create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`) and CLI commands (`apply-plan`, `apply-approve`, `apply-confirm`, `apply-execute`, `apply-status`, `apply-plans`, `apply-adapters`, `audit-chain`, `audit-chain-verify`). App version is now 0.24.0.
+- Added `PEACLOUD_ALLOW_APPLY` (default `false`; enables mutating adapters only after explicit approval and confirm) and `PEACLOUD_AUDIT_CHAIN_FILE` (optional path; unset means in-memory chain) to `.env.example`.
+- Added a frontend Apply page for plan/approve/execute/adapter inspection and audit-chain verification.
+- Refreshed README, API reference, technical guide, security model, deployment guide and roadmap for Phase 6; no production readiness, real provider mutations, hosted BYOC, signed releases, SOC2, three design partners or real LLM/RAG is claimed.
+- Verification: 614 backend tests passed (1 pre-existing Starlette/httpx warning); frontend typecheck and production build passed; OpenAPI v0.24.0 regenerated; Compose config validated; SBOM regenerated. Real provider adapters, SSO/SAML/SCIM, HA, signed releases, SOC2 controls and production design partners remain future work.
+
 ## v0.23.0 — Phase 5 core preview: governed agent surface
 
 - Added `app/mcp.py`: governed MCP-style tool server with eight read-only/allowlisted built-ins (`inventory_list`, `findings_list`, `query_inventory`, `cost_summary`, `budget_status`, `rightsizing_list`, `estimate_plan`, `create_workflow`). `create_workflow` requires `job:create` and an HMAC approval token bound to tool + canonical arguments + tenant + subject + expiry (`PEACLOUD_APPROVAL_SECRET`), verified in constant time. Custom tools require explicit registration; no network/LLM/provider writes.
