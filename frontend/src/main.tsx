@@ -167,6 +167,16 @@ function App() {
   const [attestationResult, setAttestationResult] = useState<any>(null);
   const [evidencePack, setEvidencePack] = useState<any>(null);
   const [evidenceResult, setEvidenceResult] = useState<any>(null);
+  const [trustKeys, setTrustKeys] = useState<any[]>([]);
+  const [trustKeyKid, setTrustKeyKid] = useState('key-2026-01');
+  const [trustKeyPem, setTrustKeyPem] = useState('');
+  const [signatureToken, setSignatureToken] = useState('');
+  const [signatureResult, setSignatureResult] = useState<any>(null);
+  const [engineList, setEngineList] = useState<any[]>([]);
+  const [engineName, setEngineName] = useState('opa-local');
+  const [engineKind, setEngineKind] = useState('opa');
+  const [engineEndpoint, setEngineEndpoint] = useState('http://127.0.0.1:8181/v1/data');
+  const [engineResult, setEngineResult] = useState<any>(null);
   const [scheduleList, setScheduleList] = useState<any[]>([]);
   const [scheduleKind, setScheduleKind] = useState('drift_check');
   const [scheduleInterval, setScheduleInterval] = useState('3600');
@@ -626,12 +636,65 @@ function App() {
 
   async function loadPolicy() {
     try {
-      const [rules, bundles] = await Promise.all([
+      const [rules, bundles, engines] = await Promise.all([
         api('/api/drift-rules'),
-        api('/api/policy-bundles')
+        api('/api/policy-bundles'),
+        sdk.policyEngines()
       ]);
       setDriftRuleList(rules || []);
       setBundleList(bundles || []);
+      setEngineList(engines || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadTrust() {
+    try {
+      setTrustKeys(await sdk.trustKeys());
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function registerTrustKey() {
+    try {
+      if (!trustKeyPem.trim()) throw new Error('Paste a public key PEM first');
+      await sdk.registerTrustKey({ kid: trustKeyKid, public_key_pem: trustKeyPem });
+      notify('Public verification key registered');
+      setTrustKeyPem('');
+      await loadTrust();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function verifySignature(name: string) {
+    try {
+      const token = JSON.parse(signatureToken);
+      setSignatureResult(await sdk.verifyBundleSignature(name, token));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function applySignature(name: string) {
+    try {
+      const token = JSON.parse(signatureToken);
+      setSignatureResult(await sdk.applyBundleSignature(name, token));
+      notify('Signature applied; bundle trust is now signed');
+      await loadPolicy();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function addEngine(enabled: boolean) {
+    try {
+      await sdk.registerPolicyEngine({
+        name: engineName, kind: engineKind, endpoint: engineEndpoint, enabled
+      });
+      notify(`Engine registered${enabled ? ' and enabled explicitly' : ' (disabled)'}`);
+      await loadPolicy();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function evaluateEngine(name: string) {
+    try {
+      setEngineResult(await sdk.evaluateWithEngine(name));
       setError('');
     } catch (e: any) { notify(e.message, true); }
   }
@@ -785,7 +848,11 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
-  useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
+  useEffect(() => {
+    loadCore();
+    loadTrust();
+    if (can('metrics:read')) loadMetrics();
+  }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
     try {
@@ -817,7 +884,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.29.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.30.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1369,6 +1436,39 @@ function App() {
               </div>
             )}
             {bundleDetail && <pre className="details">{JSON.stringify(bundleDetail, null, 2)}</pre>}
+
+            <h3>Opt-in external engines</h3>
+            <p className="hint">No engine binary ships with PeaCloud. Engines are disabled on registration and only contacted by an explicit evaluate call. This is not compliance monitoring.</p>
+            <div className="enqueue-row">
+              <input value={engineName} onChange={(e) => setEngineName(e.target.value)} aria-label="Engine name" placeholder="Engine name" />
+              <select value={engineKind} onChange={(e) => setEngineKind(e.target.value)} aria-label="Engine kind">
+                <option value="opa">opa</option>
+                <option value="cedar">cedar</option>
+                <option value="custodian">custodian</option>
+              </select>
+              <input value={engineEndpoint} onChange={(e) => setEngineEndpoint(e.target.value)} aria-label="Engine endpoint" placeholder="https:// or localhost http://" />
+              {can('job:create') && <>
+                <button onClick={() => addEngine(false)}>Register (disabled)</button>
+                <button onClick={() => addEngine(true)}>Register + enable</button>
+              </>}
+            </div>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Kind</th><th>Endpoint</th><th>Enabled</th><th></th></tr></thead>
+              <tbody>
+                {engineList.map((engine) => (
+                  <tr key={engine.name}>
+                    <td>{engine.name}</td>
+                    <td>{engine.kind}</td>
+                    <td className="details">{engine.safe_endpoint || engine.endpoint}</td>
+                    <td>{engine.enabled ? 'yes' : 'no'}</td>
+                    <td className="actions">
+                      {can('job:create') && <button onClick={() => evaluateEngine(engine.name)}>Evaluate</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {engineResult && <pre className="details">{JSON.stringify(engineResult, null, 2)}</pre>}
           </section>
         )}
 
@@ -1412,6 +1512,42 @@ function App() {
               </div>
             )}
             {evidenceResult && <pre className="details">{JSON.stringify(evidenceResult, null, 2)}</pre>}
+
+            <h3>Public-key signed bundles</h3>
+            <p className="hint">Ed25519 signatures on policy bundles only — not signed software releases, certificates or third-party endorsements. Private keys are never stored by PeaCloud. Verification is offline.</p>
+            <div className="enqueue-row">
+              <input value={trustKeyKid} onChange={(e) => setTrustKeyKid(e.target.value)} aria-label="Key id" placeholder="Key id" />
+              <textarea value={trustKeyPem} onChange={(e) => setTrustKeyPem(e.target.value)} aria-label="Public key PEM" placeholder="-----BEGIN PUBLIC KEY-----" rows={2} />
+              {can('job:create') && <button onClick={registerTrustKey}>Register key</button>}
+            </div>
+            <table className="data-table">
+              <thead><tr><th>Kid</th><th>Status</th><th>Fingerprint</th><th>Source</th><th>Revoke</th></tr></thead>
+              <tbody>
+                {trustKeys.map((key) => (
+                  <tr key={key.kid}>
+                    <td>{key.kid}</td>
+                    <td>{key.status}</td>
+                    <td className="details">{key.fingerprint}</td>
+                    <td>{key.source}</td>
+                    <td>{can('job:create') && key.status === 'active' &&
+                      <button onClick={async () => { await sdk.revokeTrustKey(key.kid); await loadTrust(); }}>Revoke</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="enqueue-row">
+              <textarea value={signatureToken} onChange={(e) => setSignatureToken(e.target.value)} aria-label="Signature token" placeholder="Paste a JSON signature token" rows={2} />
+              <button onClick={() => {
+                const bundle = prompt('Bundle name') || '';
+                if (bundle) verifySignature(bundle);
+              }}>Verify offline</button>
+              {can('job:create') && <button onClick={() => {
+                const bundle = prompt('Bundle name') || '';
+                if (bundle) applySignature(bundle);
+              }}>Apply signature</button>}
+            </div>
+            {signatureResult && <pre className="details">{JSON.stringify(signatureResult, null, 2)}</pre>}
           </section>
         )}
 
@@ -1744,7 +1880,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.29.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.30.0</b></p>
           </section>
         )}
       </main>

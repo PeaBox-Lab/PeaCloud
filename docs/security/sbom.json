@@ -248,6 +248,12 @@
       "version": "2.0.0"
     },
     {
+      "name": "cryptography",
+      "purl": "pkg:pypi/cryptography@42",
+      "type": "library",
+      "version": "42"
+    },
+    {
       "name": "debug",
       "purl": "pkg:npm/debug@4.4.3",
       "type": "library",

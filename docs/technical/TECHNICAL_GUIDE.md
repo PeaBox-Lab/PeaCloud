@@ -1,4 +1,4 @@
-# Technical Guide — v0.29.0
+# Technical Guide — v0.30.0
 
 ## Components
 
@@ -41,6 +41,8 @@
 | Relationships | Tenant-scoped heuristic graph derived on demand from inventory metadata | `app/relationships.py` |
 | Discovery | Explicit tenant-scoped source registry and read-only expansion plan | `app/discovery.py` |
 | View sharing | View ownership, visibility and role-gated tenant-scoped sharing | `app/view_sharing.py` |
+| Trust | Ed25519 bundle signatures, public-key registry/rotation/revocation, tiers, offline verification and authority fetch plan | `app/trust.py` |
+| Policy engines | Opt-in external OPA/Cedar/Custodian adapters, URL allowlist, bounded responses, normalized findings | `app/policy_engines.py` |
 
 ## Configuration
 
@@ -70,6 +72,11 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_ALERT_WEBHOOKS`: optional JSON list of allowlisted webhook URLs; webhook delivery refuses when no URL is configured. Signatures reuse `PEACLOUD_APPROVAL_SECRET`.
 - `PEACLOUD_ALERT_SUPPRESSION_SECONDS`: default 300; SHA-256 alert dedupe suppression window.
 - `PEACLOUD_DISCOVERY_SOURCES`: optional JSON list of explicitly configured read-only source definitions (AWS organization roles, Azure subscriptions, GCP projects, Kubernetes contexts); empty means none configured. No credentials are invented and no provider is called automatically.
+- `PEACLOUD_TRUST_KEYS`: optional JSON list of public Ed25519 verification key records (`kid`, `public_key_pem`, `status`, optional `checksum`/`source`). Only public keys are registered; private keys are returned to the caller by keypair generation and never stored by PeaCloud. Verified keys are published by kid/fingerprint.
+- `PEACLOUD_TRUST_AUTHORITY_URL`: optional authority base URL (https any host, http only localhost/127.0.0.1); used only to build an offline fetch plan with pinned checksums, never to fetch automatically.
+- `PEACLOUD_REQUIRE_BUNDLE_TIER`: optional minimum tier (`community` default, `attested` or `signed`) required by `POST /api/policy-bundles/{name}/evaluate`. Higher values make evaluation fail with 403 until a matching attestation or valid applied signature exists.
+- `PEACLOUD_POLICY_ENGINES`: optional JSON list of external engine definitions (`name`, `kind` of `opa`/`cedar`/`custodian`, `endpoint`, `enabled`); `enabled` must be explicit and defaults to false. No engine binary is bundled.
+- Optional dependency: `pip install -r requirements-trust.txt` installs `cryptography` for Ed25519 bundle signing/verification. It is imported lazily; core PeaCloud, including HMAC attestation, works without it, and signing/verification then fails with a clear error.
 
 ## Queue semantics
 
@@ -103,7 +110,7 @@ Execution is explicit and deterministic: checks are invoked by the caller, evalu
 
 `app/drift_rules.py` holds a tenant-scoped registry: built-ins `unexpected-resource-added`, `resource-removed`, `state-changed` (high), `owner-removed` and `region-changed` (medium), plus custom rules from `PEACLOUD_DRIFT_RULES` or explicit registration. Conditions use `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed` with optional `provider`/`from`/`to` filters. `run_drift_check(tenant)` diffs the latest two local snapshots and returns findings plus severity counts; it never writes findings to a store, queues jobs or touches providers.
 
-`app/policy_bundles.py` validates declarative JSON bundles (`name`, `version`, `description`, `author`, a SHA-256 checksum and community trust metadata), restricting conditions to allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`). Built-ins are `baseline-v1` and `cost-hygiene-v1`. `evaluate_bundle` reads tenant inventory only and returns read-only findings; `export_bundle` emits `format: peacloud-policy-bundle-v1`. There is no global policy rule registration, OPA/Cedar execution or finding-store write.
+`app/policy_bundles.py` validates declarative JSON bundles (`name`, `version`, `description`, `author`, a SHA-256 checksum and community trust metadata), restricting conditions to allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`). Built-ins are `baseline-v1` and `cost-hygiene-v1`. `evaluate_bundle` reads tenant inventory only and returns read-only findings; `export_bundle` emits `format: peacloud-policy-bundle-v1`. There is no global policy rule registration, embedded OPA/Cedar execution or finding-store write; Phase 12 adds opt-in external engine adapters.
 
 ## Bundle attestation and evidence execution model
 
@@ -128,6 +135,12 @@ Runners reuse the existing read-only check functions — no provider writes, no 
 `app/discovery.py` validates and stores explicitly configured tenant-scoped source definitions from `PEACLOUD_DISCOVERY_SOURCES` (AWS organization roles, Azure subscriptions, GCP projects, Kubernetes contexts) plus API-created entries. `discovery_plan()` reports which accounts/projects/contexts would be queried and whether an installed lazy-loaded read adapter supports each. It starts no refresh, invents no credentials, grants no access and performs no provider writes or network calls from the module. Any later refresh reuses the existing read-only inventory refresh path; Phase 10 scheduling remains opt-in and manual checks remain the default.
 
 `app/view_sharing.py` adds `owner`, `visibility` (`private`/`tenant`/`shared`) and a role-gated `shared_with` list to saved views, with tenant isolation across all reads and mutations. Access is limited to the owner, tenant-visible views or explicitly shared roles; share/claim mutations require `job:create`. There is no public link, hosted collaboration service or cross-tenant visibility. The API, Python SDK/CLI, frontend Context page and TypeScript SDK mirror these surfaces.
+
+## Trust and external engine execution model
+
+`app/trust.py` is opt-in and offline except for signing key material supplied by the caller. Keypair generation returns a private Ed25519 key to the caller only; PeaCloud stores no private key. A public-key registry (`PEACLOUD_TRUST_KEYS`) supports `kid`-addressed rotation and revocation — register the new key before revoking the old one, and revocation invalidates verification. `sign_bundle` signs the existing `attestation.content_hash` (canonical name/version/checksum/rules), so bundle edits invalidate the signature; verification is offline, returns structured checks and changes no state. Only an explicit apply records the signature and raises bundle trust to `signed`. Effective tiers are `community` (default), `attested` (deployment-local HMAC) and `signed` (Ed25519 public-key), with stale signatures downgrading to `community`; a tier gate rejects bundles below the required tier, and a failed signature blocks both applying it and evaluation under that gate. The optional `PEACLOUD_TRUST_AUTHORITY_URL` produces a fetch plan with pinned checksums offline — no fetch, no certificate authority and no third-party endorsement. `cryptography` is imported lazily from optional `requirements-trust.txt`; without it, signing/verification fails with a clear error while core PeaCloud and HMAC attestation keep working.
+
+`app/policy_engines.py` holds an opt-in registry of `opa`/`cedar`/`custodian` external services (`PEACLOUD_POLICY_ENGINES`) with `enabled` explicit and false by default, an injectable adapter interface, endpoint allowlisting (https any host, http only localhost/127.0.0.1), bounded response size and deterministic normalized findings. Registration and listing are local and read-only; no network request occurs until `POST /api/policy-engines/{name}/evaluate` is explicitly invoked. Compatibility means calling an external service's API — no engine binary is embedded — and there is no automatic policy monitoring. All Phase 12 code is read-only with no provider writes; bundle verification and trust-authority planning are offline. These are policy-bundle signatures with locally managed keys, not signed software releases, certificates/CAs, third-party endorsements, SOC2 certification or production readiness. Twelve API endpoints (8 trust + 4 engine), Python SDK/CLI methods, TypeScript SDK methods, Evidence-page trust/key controls and a Policy-page engine panel mirror the surfaces; Phase 10 scheduling remains opt-in and Phase 11 remains read-only/heuristic.
 
 ## Local verification
 

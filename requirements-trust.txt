@@ -1,0 +1,4 @@
+# Optional dependency for Phase 12 public-key signed policy bundles.
+# Core PeaCloud (including deployment-local HMAC attestation) works without it.
+# Install with: pip install -r requirements-trust.txt
+cryptography>=42,<51

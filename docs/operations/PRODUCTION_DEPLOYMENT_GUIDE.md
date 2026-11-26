@@ -1,4 +1,4 @@
-# Deployment Guide — v0.29.0
+# Deployment Guide — v0.30.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 
@@ -51,7 +51,7 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - Drift checks are explicit: create at least two snapshots (`pea snapshot-create`), then run `pea drift-check` (or `POST /api/drift/check`). Checks are manual by default; periodic comparisons can use an opt-in schedule plus a manual tick or the explicitly enabled daemon loop (see below). Findings are read-only and proposed actions are never executed.
 - `PEACLOUD_DRIFT_RULES` optionally supplies custom rule specs as a JSON list; unset means built-in rules only. Rules are deterministic and tenant-scoped; checks never write findings, queue jobs or call providers.
 - Review bundles before registration: validate the spec, verify its SHA-256 checksum and assess community trust metadata. Register with `pea bundle-register --spec ...` (or `POST /api/policy-bundles`, which requires `job:create`), evaluate offline with `pea bundle-evaluate NAME` (`resources:read`), and export with `pea bundle-export NAME` (`format: peacloud-policy-bundle-v1`). Keep secrets and credentials out of bundles and exports.
-- Bundles are declarative and offline: allowlisted fields/operators only, no OPA/Cedar-compatible engine execution, no global rule registration and no finding-store writes. Bundle registration/deletion requires `job:create`; evaluation and export require `resources:read`.
+- Bundles are declarative and offline: allowlisted fields/operators only, no embedded OPA/Cedar-compatible engine execution, no global rule registration and no finding-store writes; Phase 12 external engines are opt-in service adapters. Bundle registration/deletion requires `job:create`; evaluation and export require `resources:read`.
 
 ## Bundle attestation and evidence packs (Phase 9 core preview)
 
@@ -78,6 +78,15 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - **Treat relationships as hints:** `GET /api/relationships`, neighbors, bounded paths and cycles are derived on demand from current inventory `tags`/`extra` and Kubernetes owner references (`depends_on`, `parent`, owner-ref markers). They are heuristic, stateless and not authoritative topology; do not use them as an authorization or change-trigger source.
 - **Map sharing roles deliberately:** saved views have `owner`, `visibility` (`private`/`tenant`/`shared`) and a role allowlist in `shared_with`. Reads are limited to the owner, tenant-visible views or explicitly shared roles; `share`/`claim` mutations require `job:create`. Review `GET /api/views/{name}/access` (`pea view-access NAME`) after changes and never expose a public link or hosted collaboration surface.
 
+## Signed bundles and external engines (Phase 12 core preview)
+
+- **Install the optional dependency deliberately:** `pip install -r requirements-trust.txt` adds `cryptography` for Ed25519 bundle signing/verification. It is imported lazily; core PeaCloud and deployment-local HMAC attestation work without it, and signing/verification then fails with a clear error. Do not install it "just in case" if you do not use public-key bundle signatures.
+- **Protect, rotate and revoke keys:** keypair generation returns the private key only to the caller — PeaCloud never stores a private key. Keep private keys in your own secret manager and out of job payloads/shell history; register only public key records via `PEACLOUD_TRUST_KEYS` or `pea trust-key-add KID PEM [--status] [--checksum]`. Publish keys by kid/fingerprint with pinned checksums, keep the registry in backed-up deployment configuration, and rotate by registering the new key before running `pea trust-key-revoke KID`; revocation invalidates verification. Signatures bind to the bundle content hash, so any bundle edit invalidates them.
+- **Verify before applying:** generate a signature with `pea bundle-sign NAME KID PEM`, verify offline with `pea bundle-verify-signature NAME TOKEN`, and only then apply a verified token with `pea bundle-apply-signature NAME TOKEN`; inspect `pea bundle-trust NAME` for the effective tier (`community` default, `attested` HMAC, `signed` Ed25519). Failed verification blocks applying the signature and blocks evaluation when `PEACLOUD_REQUIRE_BUNDLE_TIER` raises the gate above `community`; stale signatures downgrade to `community`. These are policy-bundle signatures, not signed software releases.
+- **Authority URL is plan-only:** optional `PEACLOUD_TRUST_AUTHORITY_URL` (https any host, http only localhost/127.0.0.1) builds an offline fetch plan with pinned checksums (`pea authority-plan`). It performs no fetch, is not a certificate authority and conveys no third-party endorsement; review pinned checksums out of band.
+- **Enable engines only after review:** `PEACLOUD_POLICY_ENGINES` entries are disabled unless `enabled: true` is explicit; register with `pea engine-add NAME KIND ENDPOINT [--enabled]` (kinds `opa`, `cedar`, `custodian`), list with `pea engines`, remove with `pea engine-delete NAME`, and call `pea engine-evaluate NAME` only when an evaluation is wanted. No engine binary is bundled: compatibility means calling an external service's API. Review endpoints, terminate TLS and restrict egress at the proxy, and monitor external engine availability independently — PeaCloud has no automatic policy monitoring. Responses are size-bounded and findings are normalized deterministically; all calls are read-only with no provider writes.
+- **Retained scope:** no signed release, certificate/CA, third-party endorsement, SOC2 certification, embedded engine, automatic monitoring or production-readiness claim. Core HMAC attestation remains deployment-local; Phase 10 scheduling stays opt-in and Phase 11 context/sharing stays read-only and heuristic.
+
 ## Known gaps before internet exposure
 
 - The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
@@ -88,12 +97,15 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - No real LLM/RAG over org documents; agent answers and proposals are deterministic/offline.
 - No signed releases, SBOM signing or SOC2-ready controls/certification.
 - No three design partners running PeaCloud in production.
-- No continuous automatic drift monitoring (opt-in schedules run existing read-only checks only), external OPA/Cedar-compatible engine execution or public-key signed policy bundles/releases (deployment-local HMAC attestation only); snapshots, diffs, drift checks, ownership maps, views, local declarative bundles and evidence packs are explicit, offline and read-only by default.
+- No continuous automatic drift monitoring (opt-in schedules run existing read-only checks only), embedded OPA/Cedar/Custodian engine, hosted trust authority or signed software release/SBOM signing; Phase 12 adds opt-in Ed25519 signatures for policy bundles only and opt-in external engine API calls, both explicit and read-only. Deployment-local HMAC attestation remains the default; snapshots, diffs, drift checks, ownership maps, views, local declarative bundles and evidence packs stay explicit, offline and read-only by default.
 - No multi-worker HA-safe scheduling: Phase 10 single-flight is per process, so do not enable the daemon loop on several workers without external coordination.
 - No public-key-signed webhook or release signing; alert webhooks use deployment-local HMAC with a shared secret and allowlisted URLs.
 - No compliance certification or autonomous operations: opt-in schedules do not make this a continuous monitoring or SOC2-ready system.
 - No credentialed multi-account/project expansion or authoritative topology: Phase 11 ships an explicit source registry, a read-only plan and heuristic metadata-derived relationships only.
 - No public or hosted view-sharing service and no external identity integration (SSO/SAML/SCIM): sharing is tenant-scoped and role-gated, with mutations requiring `job:create`.
 - No continuous monitoring from discovery or relationship features: they derive or describe state on demand and make no provider calls, writes or automatic refresh.
+- No third-party endorsement, certificate/CA, SOC2 certification or production-readiness evidence from bundle signatures; Ed25519 signatures cover policy bundles only and use locally managed keys, with public keys published by kid/fingerprint only.
+- No automatic policy monitoring or embedded engine: external engines are opt-in, disabled by default and contacted only on explicit evaluation; the only egress is an allowlisted endpoint (https any host, http only localhost/127.0.0.1), and all Phase 12 code makes no provider writes.
+- No hosted trust authority service: `PEACLOUD_TRUST_AUTHORITY_URL` produces an offline fetch plan with pinned checksums and performs no fetch or identity assertion.
 
 Track these in [`docs/product/ROADMAP.md`](../product/ROADMAP.md).

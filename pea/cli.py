@@ -310,6 +310,39 @@ def build_parser() -> argparse.ArgumentParser:
     view_claim_cmd = sub.add_parser('view-claim', help='Claim ownership of a saved view')
     view_claim_cmd.add_argument('name')
 
+    sub.add_parser('trust-keys', help='List registered public verification keys')
+    key_add_cmd = sub.add_parser('trust-key-add', help='Register a public Ed25519 verification key')
+    key_add_cmd.add_argument('kid')
+    key_add_cmd.add_argument('public_key_pem')
+    key_add_cmd.add_argument('--status', default='active', choices=('active', 'revoked'))
+    key_add_cmd.add_argument('--checksum', help='Pinned SHA-256 checksum from the trust authority')
+    key_revoke_cmd = sub.add_parser('trust-key-revoke', help='Revoke a verification key')
+    key_revoke_cmd.add_argument('kid')
+    bundle_sign_cmd = sub.add_parser('bundle-sign', help='Sign a policy bundle with a private Ed25519 key')
+    bundle_sign_cmd.add_argument('name')
+    bundle_sign_cmd.add_argument('kid')
+    bundle_sign_cmd.add_argument('private_key_pem')
+    bundle_sig_verify_cmd = sub.add_parser('bundle-verify-signature', help='Verify a bundle signature offline')
+    bundle_sig_verify_cmd.add_argument('name')
+    bundle_sig_verify_cmd.add_argument('token', help='JSON signature token')
+    bundle_sig_apply_cmd = sub.add_parser('bundle-apply-signature', help='Apply a verified bundle signature')
+    bundle_sig_apply_cmd.add_argument('name')
+    bundle_sig_apply_cmd.add_argument('token', help='JSON signature token')
+    bundle_trust_cmd = sub.add_parser('bundle-trust', help='Show effective trust tier for a bundle')
+    bundle_trust_cmd.add_argument('name')
+    sub.add_parser('authority-plan', help='Build a read-only external trust authority fetch plan')
+    sub.add_parser('engines', help='List opt-in external policy engines')
+    engine_add_cmd = sub.add_parser('engine-add', help='Register an opt-in external policy engine')
+    engine_add_cmd.add_argument('name')
+    engine_add_cmd.add_argument('kind', choices=('opa', 'cedar', 'custodian'))
+    engine_add_cmd.add_argument('endpoint')
+    engine_add_cmd.add_argument('--enabled', action='store_true', help='Enable the engine explicitly')
+    engine_add_cmd.add_argument('--description', default='')
+    engine_delete_cmd = sub.add_parser('engine-delete', help='Remove an external policy engine')
+    engine_delete_cmd.add_argument('name')
+    engine_eval_cmd = sub.add_parser('engine-evaluate', help='Evaluate resources with an enabled external engine')
+    engine_eval_cmd.add_argument('name')
+
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
 
@@ -626,6 +659,42 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.share_view(args.name, args.visibility, roles)
     if command == 'view-claim':
         return client.claim_view(args.name)
+    if command == 'trust-keys':
+        return client.trust_keys()
+    if command == 'trust-key-add':
+        return client.register_trust_key(
+            args.kid, args.public_key_pem,
+            status=args.status, checksum=args.checksum,
+        )
+    if command == 'trust-key-revoke':
+        return client.revoke_trust_key(args.kid)
+    if command == 'bundle-sign':
+        return client.sign_bundle(args.name, args.kid, args.private_key_pem)
+    if command == 'bundle-verify-signature':
+        token = json.loads(args.token)
+        if not isinstance(token, dict):
+            raise ValueError('TOKEN must be a JSON object')
+        return client.verify_bundle_signature(args.name, token)
+    if command == 'bundle-apply-signature':
+        token = json.loads(args.token)
+        if not isinstance(token, dict):
+            raise ValueError('TOKEN must be a JSON object')
+        return client.apply_bundle_signature(args.name, token)
+    if command == 'bundle-trust':
+        return client.bundle_trust_status(args.name)
+    if command == 'authority-plan':
+        return client.trust_authority_plan()
+    if command == 'engines':
+        return client.policy_engines()
+    if command == 'engine-add':
+        return client.register_policy_engine(
+            args.name, args.kind, args.endpoint,
+            enabled=args.enabled, description=args.description,
+        )
+    if command == 'engine-delete':
+        return client.delete_policy_engine(args.name)
+    if command == 'engine-evaluate':
+        return client.evaluate_with_engine(args.name)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -731,6 +800,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'discovery-source-create': ['name', 'kind', 'tenant', 'scope', 'valid'],
         'discovery-plan': ['tenant', 'source_count', 'supported', 'unsupported'],
         'view-access': ['name', 'owner', 'visibility', 'shared_with'],
+        'trust-keys': ['kid', 'status', 'source', 'checksum'],
+        'engines': ['name', 'kind', 'endpoint', 'enabled'],
+        'bundle-trust': ['bundle', 'tier', 'signed', 'attested'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

@@ -201,6 +201,70 @@ export class PeaCloudClient {
       method: 'POST', body: '{}',
     });
   }
+
+  trustKeys(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/trust/keys');
+  }
+
+  registerTrustKey(input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/trust/keys', {
+      method: 'POST', body: JSON.stringify(input),
+    });
+  }
+
+  revokeTrustKey(kid: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/trust/keys/${encodeURIComponent(kid)}/revoke`, {
+      method: 'POST', body: '{}',
+    });
+  }
+
+  signBundle(name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request(`/api/trust/bundles/${encodeURIComponent(name)}/sign`, {
+      method: 'POST', body: JSON.stringify(input),
+    });
+  }
+
+  verifyBundleSignature(name: string, token: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request(`/api/trust/bundles/${encodeURIComponent(name)}/verify`, {
+      method: 'POST', body: JSON.stringify({ token }),
+    });
+  }
+
+  applyBundleSignature(name: string, token: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request(`/api/trust/bundles/${encodeURIComponent(name)}/apply`, {
+      method: 'POST', body: JSON.stringify({ token }),
+    });
+  }
+
+  bundleTrust(name: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/trust/bundles/${encodeURIComponent(name)}/status`);
+  }
+
+  authorityPlan(): Promise<Record<string, unknown>> {
+    return this.request('/api/trust/authority/fetch-plan', {
+      method: 'POST', body: '{}',
+    });
+  }
+
+  policyEngines(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/policy-engines');
+  }
+
+  registerPolicyEngine(input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/policy-engines', {
+      method: 'POST', body: JSON.stringify(input),
+    });
+  }
+
+  deletePolicyEngine(name: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/policy-engines/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  }
+
+  evaluateWithEngine(name: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/policy-engines/${encodeURIComponent(name)}/evaluate`, {
+      method: 'POST', body: '{}',
+    });
+  }
 }
 
 export default PeaCloudClient;

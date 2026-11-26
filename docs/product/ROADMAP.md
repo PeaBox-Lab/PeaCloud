@@ -6,9 +6,9 @@ This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.m
 
 PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
 
-## Current status (v0.29.0)
+## Current status (v0.30.0)
 
-Phases 0-11 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.29.0: 1020 backend tests passed (1 pre-existing Starlette/httpx warning), frontend typecheck and production build passed, OpenAPI v0.29.0 regenerated with all relationship/discovery/sharing paths, Compose config validated and SBOM regenerated.
+Phases 0-12 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification at v0.30.0: 1143 backend tests passed (1 pre-existing Starlette/httpx warning), frontend typecheck and production build passed, OpenAPI v0.30.0 regenerated with all trust/engine paths, Compose config validated and SBOM regenerated.
 
 | Phase | Version | Shipped core |
 | --- | --- | --- |
@@ -24,8 +24,9 @@ Phases 0-11 below are **shipped core previews**, each committed on its own branc
 | 9 | v0.27.0 | Bundle HMAC attestation, verifiable offline evidence packs |
 | 10 | v0.28.0 | Opt-in schedules and recorded runs, severity-filtered alerts, APIs/SDK/CLI, GUI Schedule page, TypeScript SDK and docs |
 | 11 | v0.29.0 | Heuristic relationship graph/cycles/paths, explicit discovery source registry and read-only plan, tenant-scoped role-gated view sharing, APIs/SDK/CLI, GUI Context page, TypeScript SDK and docs |
+| 12 | v0.30.0 | Opt-in Ed25519-signed policy bundles with trust tiers and public-key registry, offline trust-authority fetch plan, opt-in external policy-engine adapters, APIs/SDK/CLI, GUI trust controls and engine panel, TypeScript SDK and docs |
 
-**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring. Phase 11 inference is heuristic rather than authoritative topology, discovery is explicit config plus a read-only plan with no automatic provider calls or granted access, and view sharing is role-gated/tenant-scoped, not a public link.
+**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring. Phase 11 inference is heuristic rather than authoritative topology, discovery is explicit config plus a read-only plan with no automatic provider calls or granted access, and view sharing is role-gated/tenant-scoped, not a public link. Phase 12 signatures cover policy bundles only (locally managed Ed25519 keys, not signed software releases, certificates/CAs, third-party endorsements or SOC2); cryptographic operations use optional lazily imported `cryptography`, external engines are opt-in/disabled by default and contacted only on explicit evaluation, and no automatic policy monitoring or provider write is performed.
 
 ## Forward roadmap — phases 10–17
 
@@ -43,9 +44,6 @@ The unchecked items repeated in the historical phase sections below are consolid
 **Still open**
 - [ ] Multi-worker HA-safe scheduling (in-process single-flight is per process).
 - [ ] Automatic scheduled drift detection and continuous compliance monitoring.
-- [ ] Public-key signed bundles.
-- [ ] External trust authorities.
-- [ ] OPA/Cedar-compatible policy engines.
 - [ ] Real provider adapters.
 - [ ] SSO/SAML/SCIM.
 - [ ] Signed software releases (including SBOM signing).
@@ -65,9 +63,6 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [x] 11 API endpoints, Python SDK methods, CLI commands, a GUI Context page, a TypeScript SDK and refreshed docs.
 
 **Still open**
-- [ ] Public-key signed bundles.
-- [ ] External trust authorities.
-- [ ] OPA/Cedar-compatible policy engines.
 - [ ] Multi-worker HA-safe scheduling.
 - [ ] Real credentialed provider adapters (no automatic multi-account expansion).
 - [ ] SSO/SAML/SCIM.
@@ -77,16 +72,26 @@ The unchecked items repeated in the historical phase sections below are consolid
 
 **Expectations / exit:** criteria remain open — the shipped core is read-only, tenant-scoped, heuristic/documented as non-authoritative and explicit about discovery; no cross-tenant visibility, public links, provider writes or automatic refresh exists. All unchecked items above and in later phases remain required before exit.
 
-### Phase 12 — External policy engines and trust tiers (target v0.30.0)
+### Phase 12 — External policy engines and trust tiers (v0.30.0, core shipped)
 
 **Goal:** connect to external policy tooling and strengthen bundle trust without executing untrusted code by default.
 
-**Features we want to build**
-- [ ] External engine adapter interface for OPA/Cedar-compatible or Cloud Custodian-style evaluation, opt-in and isolated; the built-in evaluator remains the default.
-- [ ] Public-key signed bundles with published keys, trust tiers (`community`, `attested`, `signed`), key rotation and revocation.
-- [ ] External trust authority for bundle/key fetch with pinned checksums; registration requires explicit approval.
+**Shipped core**
+- [x] `app/trust.py`: opt-in Ed25519 signatures bound to the existing bundle content hash, public-key registry with rotation/revocation, offline structured verification, explicit apply, effective tiers (`community`, `attested`, `signed`) with stale-signature downgrade and a tier gate, plus an offline trust-authority fetch plan with pinned checksums. Private keys are returned to the caller only and never stored; verified public keys are published by kid/fingerprint.
+- [x] `app/policy_engines.py`: opt-in `opa`/`cedar`/`custodian` external service adapters, disabled by default with explicit `enabled`, URL allowlist, injectable adapter interface, bounded responses and deterministic normalized findings. No engine binary is bundled; evaluation is an explicit call to an external API, with no automatic policy monitoring.
+- [x] 12 API endpoints, Python SDK methods, CLI commands, GUI trust/key controls on the Evidence page and an engine panel on the Policy page, a TypeScript SDK and refreshed docs. All new code is read-only with no provider writes; verification and fetch planning are offline.
+- [x] Optional `requirements-trust.txt` (`cryptography`, lazily imported), `PEACLOUD_TRUST_KEYS`, `PEACLOUD_TRUST_AUTHORITY_URL` and `PEACLOUD_POLICY_ENGINES` configuration; core PeaCloud and HMAC attestation work without the optional dependency.
 
-**Expectations / exit:** no bundled external engine binary; signature verification failure blocks registration/evaluation; offline verification path exists; docs clearly separate **bundle signatures** from **signed software releases**; no provider writes.
+**Still open**
+- [ ] Real credentialed provider adapters.
+- [ ] Multi-worker HA-safe scheduling.
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+- [ ] Hosted trust authority/third-party endorsement and embedded engine execution; none is implied by this phase.
+
+**Expectations / exit:** criteria remain open — no bundled external engine binary, no automatic monitoring and no provider writes; failed signature verification blocks applying a signature and, when `PEACLOUD_REQUIRE_BUNDLE_TIER` raises the gate above `community`, blocks bundle evaluation, offline verification and fetch planning exist, and docs separate **bundle signatures** from **signed software releases**. All unchecked items above and in later phases remain required before exit.
 
 ### Phase 13 — Credentialed provider adapters and guarded real apply (target v0.31.0)
 
@@ -354,6 +359,24 @@ The unchecked items repeated in the historical phase sections below are consolid
 - [ ] Three design partners in production.
 
 **Exit:** criteria remain open — inference is heuristic, discovery is explicit and plan-only, and sharing is tenant-scoped/role-gated with no cross-tenant visibility, provider writes, public links or automatic refresh. No continuous compliance monitoring, autonomous operations, real LLM/RAG, hosted BYOC, signed release or production-readiness claim is made. All unchecked items above are required before exit.
+
+## Phase 12 — Signed bundles and external policy engines (v0.30.0, core shipped)
+
+**Goal:** optional public-key trust for policy bundles and opt-in external engine evaluation, with no embedded engine, automatic monitoring or provider writes.
+
+- [x] `app/trust.py`: Ed25519 keypair generation (private key returned to caller only), public-key registry by kid/fingerprint with rotation/revocation, bundle signing bound to `attestation.content_hash`, offline structured verification, explicit apply, trust tiers `community`/`attested`/`signed` with stale-signature downgrade and tier gate, and an offline authority fetch plan with pinned checksums.
+- [x] `app/policy_engines.py`: opt-in `opa`/`cedar`/`custodian` adapters via `PEACLOUD_POLICY_ENGINES`, explicit `enabled`, URL allowlist (https any host, http only localhost/127.0.0.1), injectable adapters, bounded responses and deterministic normalized findings; no engine binary and no automatic monitoring.
+- [x] 12 API endpoints, Python SDK methods, CLI commands, GUI trust/key controls on the Evidence page and an engine panel on the Policy page, a TypeScript SDK and refreshed docs; verification/planning are offline and all new code is read-only with no provider writes.
+- [x] Optional `requirements-trust.txt` with lazy `cryptography` import; core PeaCloud, including HMAC attestation, works without it and signing/verification then fails with a clear error.
+- [ ] Real credentialed provider adapters.
+- [ ] Multi-worker HA-safe scheduling.
+- [ ] SSO/SAML/SCIM.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+- [ ] Hosted trust authority/third-party endorsement and embedded engine execution.
+
+**Exit:** criteria remain open — signatures cover policy bundles only with locally managed keys (not signed software releases, certificates/CAs or third-party endorsements), failed verification blocks apply and trust-gated evaluation, external engines are explicit service calls only, and there is no automatic monitoring, provider write or production-readiness claim. Phase 10 scheduling remains opt-in and Phase 11 remains read-only/heuristic. All unchecked items above are required before exit.
 
 ## Anti-goals
 

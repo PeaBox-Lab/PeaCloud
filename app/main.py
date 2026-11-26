@@ -29,6 +29,7 @@ from app import marketplace
 from app import mcp
 from app import ownership
 from app import policy_bundles
+from app import policy_engines
 from app import rightsizing
 from app import relationships
 from app import runbooks
@@ -36,6 +37,7 @@ from app import scheduler
 from app import snapshots
 from app import view_sharing
 from app import sbom
+from app import trust
 from app import workflows
 from app.auth import Principal, require_permission
 from app.handlers import get_handler, list_handlers
@@ -54,7 +56,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.29.0'
+VERSION = '0.30.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -384,6 +386,34 @@ class ViewShareRequest(BaseModel):
     visibility: str
     shared_with: Optional[list[str]] = None
     owner: Optional[str] = None
+
+
+class TrustKeyRequest(BaseModel):
+    kid: str
+    public_key_pem: str
+    status: str = 'active'
+    checksum: Optional[str] = None
+
+
+class BundleSignRequest(BaseModel):
+    kid: str
+    private_key_pem: str
+
+
+class SignatureVerifyRequest(BaseModel):
+    token: dict = {}
+
+
+class EngineRegisterRequest(BaseModel):
+    name: str
+    kind: str
+    endpoint: str
+    enabled: bool = False
+    description: str = ''
+
+
+class EngineEvaluateRequest(BaseModel):
+    resources: Optional[list[dict]] = None
 
 
 @app.get('/api/resources')
@@ -1163,6 +1193,149 @@ def discovery_plan(
     return discovery.plan(principal.tenant)
 
 
+@app.get('/api/trust/keys')
+def trust_key_list(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return trust.list_keys()
+
+
+@app.post('/api/trust/keys')
+def trust_key_register(
+    body: TrustKeyRequest, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        key = trust.register_key(
+            body.kid, body.public_key_pem, status=body.status,
+            checksum=body.checksum,
+        )
+    except trust.TrustError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(principal, 'trust_key_registered', body.kid, {}, request)
+    return key
+
+
+@app.post('/api/trust/keys/{kid}/revoke')
+def trust_key_revoke(
+    kid: str, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        result = trust.revoke_key(kid)
+    except trust.TrustError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(principal, 'trust_key_revoked', kid, {}, request)
+    return result
+
+
+@app.post('/api/trust/bundles/{name}/sign')
+def trust_bundle_sign(
+    name: str, body: BundleSignRequest, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        token = trust.sign_bundle(name, body.kid, body.private_key_pem)
+    except trust.TrustError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'policy_bundle_signed', name, {'kid': body.kid}, request
+    )
+    return token
+
+
+@app.post('/api/trust/bundles/{name}/verify')
+def trust_bundle_verify(
+    name: str, body: SignatureVerifyRequest,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return trust.verify_bundle_signature(name, body.token)
+
+
+@app.post('/api/trust/bundles/{name}/apply')
+def trust_bundle_apply(
+    name: str, body: SignatureVerifyRequest, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        result = trust.apply_signature(name, body.token)
+    except trust.TrustError as exc:
+        raise HTTPException(exc.status, str(exc))
+    policy_bundles.set_bundle_trust(name, 'signed')
+    _chained_audit(
+        principal, 'policy_bundle_signature_applied', name,
+        {'kid': result.get('kid', '')}, request,
+    )
+    return result
+
+
+@app.get('/api/trust/bundles/{name}/status')
+def trust_bundle_status(
+    name: str,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return trust.effective_tier(
+        name, attested=(name in attestation.ATTESTED)
+    )
+
+
+@app.post('/api/trust/authority/fetch-plan')
+def trust_authority_plan(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return trust.authority_plan()
+
+
+@app.get('/api/policy-engines')
+def policy_engine_list(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return policy_engines.list_engines()
+
+
+@app.post('/api/policy-engines')
+def policy_engine_register(
+    body: EngineRegisterRequest, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        engine = policy_engines.register_engine(
+            body.name, body.kind, body.endpoint,
+            enabled=body.enabled, description=body.description,
+        )
+    except policy_engines.EngineError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'policy_engine_registered', body.name,
+        {'kind': body.kind, 'enabled': body.enabled}, request,
+    )
+    return engine
+
+
+@app.delete('/api/policy-engines/{name}')
+def policy_engine_delete(
+    name: str, request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    if not policy_engines.delete_engine(name):
+        raise HTTPException(404, 'policy engine not found')
+    _chained_audit(principal, 'policy_engine_deleted', name, {}, request)
+    return {'deleted': name, 'tenant': principal.tenant}
+
+
+@app.post('/api/policy-engines/{name}/evaluate')
+def policy_engine_evaluate(
+    name: str, body: EngineEvaluateRequest,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        return policy_engines.evaluate(
+            principal.tenant, name, resources=body.resources
+        )
+    except policy_engines.EngineError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
 @app.get('/api/drift-rules')
 def drift_rule_list(principal: Principal = Depends(require_permission('resources:read'))):
     return drift_rules.drift_rule_registry.list_rules()
@@ -1209,8 +1382,12 @@ def policy_bundle_evaluate(name: str,
                            principal: Principal = Depends(require_permission('resources:read'))):
     try:
         attestation.require_attested(name)
+        trust.require_tier(
+            name, trust.required_tier(),
+            attested=(name in attestation.ATTESTED),
+        )
         return policy_bundles.evaluate_bundle(name, principal.tenant)
-    except attestation.AttestationError as exc:
+    except (attestation.AttestationError, trust.TrustError) as exc:
         raise HTTPException(403, str(exc))
     except policy_bundles.BundleError as exc:
         raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))

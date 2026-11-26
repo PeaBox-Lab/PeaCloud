@@ -528,3 +528,70 @@ class PeaCloudClient:
 
     def claim_view(self, name: str) -> Dict[str, Any]:
         return self._request('POST', f'views/{name}/claim', json_body={})
+
+    def trust_keys(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'trust/keys')
+
+    def register_trust_key(
+        self, kid: str, public_key_pem: str, status: str = 'active',
+        checksum: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            'kid': kid, 'public_key_pem': public_key_pem, 'status': status,
+        }
+        if checksum is not None:
+            body['checksum'] = checksum
+        return self._request('POST', 'trust/keys', json_body=body)
+
+    def revoke_trust_key(self, kid: str) -> Dict[str, Any]:
+        return self._request('POST', f'trust/keys/{kid}/revoke', json_body={})
+
+    def sign_bundle(
+        self, name: str, kid: str, private_key_pem: str
+    ) -> Dict[str, Any]:
+        return self._request('POST', f'trust/bundles/{name}/sign', json_body={
+            'kid': kid, 'private_key_pem': private_key_pem,
+        })
+
+    def verify_bundle_signature(
+        self, name: str, token: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        return self._request('POST', f'trust/bundles/{name}/verify', json_body={
+            'token': token,
+        })
+
+    def apply_bundle_signature(
+        self, name: str, token: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        return self._request('POST', f'trust/bundles/{name}/apply', json_body={
+            'token': token,
+        })
+
+    def bundle_trust_status(self, name: str) -> Dict[str, Any]:
+        return self._request('GET', f'trust/bundles/{name}/status')
+
+    def trust_authority_plan(self) -> Dict[str, Any]:
+        return self._request('POST', 'trust/authority/fetch-plan', json_body={})
+
+    def policy_engines(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'policy-engines')
+
+    def register_policy_engine(
+        self, name: str, kind: str, endpoint: str,
+        enabled: bool = False, description: str = '',
+    ) -> Dict[str, Any]:
+        return self._request('POST', 'policy-engines', json_body={
+            'name': name, 'kind': kind, 'endpoint': endpoint,
+            'enabled': enabled, 'description': description,
+        })
+
+    def delete_policy_engine(self, name: str) -> Dict[str, Any]:
+        return self._request('DELETE', f'policy-engines/{name}')
+
+    def evaluate_with_engine(
+        self, name: str, resources: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {}
+        if resources is not None:
+            body['resources'] = resources
+        return self._request('POST', f'policy-engines/{name}/evaluate', json_body=body)

@@ -338,6 +338,25 @@ def delete_bundle(name: str) -> bool:
         return bundles.pop(key, None) is not None
 
 
+def set_bundle_trust(name: str, trust: str) -> bool:
+    """Set the deployment-local trust label on a registered bundle.
+
+    This only records a trust decision made by a verified caller (attestation
+    or public-key signature). It does not perform verification itself.
+    """
+
+    key = str(name or '').strip()
+    value = str(trust or '').strip().lower()
+    if not key or not value:
+        return False
+    with _registry_lock:
+        bundle = bundles.get(key)
+        if bundle is None:
+            return False
+        bundle.trust = value
+        return True
+
+
 def list_bundles(trust: Optional[str] = None, enabled_only: bool = False) -> list[dict]:
     """Return sorted, detached catalog entries, optionally filtered."""
 
