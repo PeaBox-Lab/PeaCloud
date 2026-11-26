@@ -4,7 +4,7 @@ import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
   ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles,
-  Boxes, Download, Bot, Layers, Users, GitCompareArrows, BookOpen
+  Boxes, Download, Bot, Layers, Users, GitCompareArrows, BookOpen, FileCheck
 } from 'lucide-react';
 import './style.css';
 
@@ -72,6 +72,7 @@ const NAV = [
   ['Apply', ShieldCheck, 'job:create'],
   ['Drift', Layers, 'resources:read'],
   ['Policy', BookOpen, 'resources:read'],
+  ['Evidence', FileCheck, 'resources:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
@@ -157,6 +158,10 @@ function App() {
   const [bundleList, setBundleList] = useState<any[]>([]);
   const [bundleDetail, setBundleDetail] = useState<any>(null);
   const [bundleResult, setBundleResult] = useState<any>(null);
+  const [attestationToken, setAttestationToken] = useState('');
+  const [attestationResult, setAttestationResult] = useState<any>(null);
+  const [evidencePack, setEvidencePack] = useState<any>(null);
+  const [evidenceResult, setEvidenceResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -630,6 +635,45 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function attestBundle(name: string) {
+    try {
+      const result = await api(`/api/policy-bundles/${encodeURIComponent(name)}/attest`, {
+        method: 'POST', body: '{}'
+      });
+      setAttestationToken(JSON.stringify(result));
+      setAttestationResult(null);
+      notify(`Attestation issued for ${name} (local shared secret)`);
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function verifyBundleAttestation(name: string) {
+    try {
+      const token = JSON.parse(attestationToken || '{}');
+      setAttestationResult(await api(`/api/policy-bundles/${encodeURIComponent(name)}/verify-attestation`, {
+        method: 'POST', body: JSON.stringify({ token })
+      }));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function buildEvidencePack() {
+    try {
+      setEvidencePack(await api('/api/evidence/pack'));
+      setEvidenceResult(null);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function verifyEvidencePack() {
+    try {
+      if (!evidencePack) throw new Error('Build an evidence pack first');
+      setEvidenceResult(await api('/api/evidence/verify', {
+        method: 'POST', body: JSON.stringify(evidencePack)
+      }));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -662,7 +706,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.26.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.27.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1217,6 +1261,49 @@ function App() {
           </section>
         )}
 
+        {page === 'Evidence' && (
+          <section>
+            <div className="title">
+              <h2>Evidence and attestation</h2>
+              <button onClick={buildEvidencePack}><FileCheck size={15} /> Build pack</button>
+            </div>
+            <p className="hint">Deployment-local HMAC attestation only — not a signed release, third-party signature or certification. Evidence packs are point-in-time JSON from this tenant’s local state; verification makes no provider calls.</p>
+
+            <h3>Bundle attestation</h3>
+            <table className="data-table">
+              <thead><tr><th>Bundle</th><th>Trust</th><th></th></tr></thead>
+              <tbody>
+                {bundleList.map((bundle) => (
+                  <tr key={bundle.name}>
+                    <td>{bundle.name}</td>
+                    <td>{bundle.trust}</td>
+                    <td className="actions">
+                      {can('job:create') && <button onClick={() => attestBundle(bundle.name)}>Attest</button>}
+                      <button onClick={() => verifyBundleAttestation(bundle.name)}>Verify</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="enqueue-row">
+              <input value={attestationToken} onChange={(e) => setAttestationToken(e.target.value)} aria-label="Attestation token JSON" placeholder="Paste attestation token JSON to verify" />
+            </div>
+            {attestationResult && <pre className="details">{JSON.stringify(attestationResult, null, 2)}</pre>}
+
+            <h3>Evidence pack</h3>
+            <div className="actions"><button onClick={verifyEvidencePack}>Verify pack</button></div>
+            {evidencePack && (
+              <div className="query-result">
+                <p className="hint">
+                  {evidencePack.format} · {evidencePack.tenant} · tier {evidencePack.attestation?.tier} · hash {evidencePack.content_hash}
+                </p>
+                <pre className="details">{JSON.stringify(evidencePack, null, 2)}</pre>
+              </div>
+            )}
+            {evidenceResult && <pre className="details">{JSON.stringify(evidenceResult, null, 2)}</pre>}
+          </section>
+        )}
+
         {page === 'Apply' && (
           <section>
             <div className="title">
@@ -1409,7 +1496,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.26.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.27.0</b></p>
           </section>
         )}
       </main>

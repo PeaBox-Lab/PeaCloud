@@ -1,8 +1,8 @@
-# PeaCloud v0.26.0 — Developer Preview
+# PeaCloud v0.27.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, tenant-scoped inventory snapshots with drift diffs, tag-derived ownership maps, saved read-only views, manual drift-rule checks, declarative policy bundles evaluated offline, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, tenant-scoped inventory snapshots with drift diffs, tag-derived ownership maps, saved read-only views, manual drift-rule checks, declarative policy bundles evaluated offline, deployment-local bundle attestation, verifiable offline governance evidence packs, a CLI and a Python SDK.
 
-> **Status:** Phase 8 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. Snapshots, diffs, ownership maps and saved views are explicit, local and read-only: snapshots are point-in-time copies of the current inventory, diffs never poll providers and views only filter inventory. Drift checks and policy bundles are invoked explicitly: rules and bundles are deterministic and read-only, checks are manual and proposed actions are never executed. There is no continuous automatic drift monitoring, no background scheduler and no OPA/Cedar-compatible execution or external policy engine. The hash-chained audit export is not a compliance certification.
+> **Status:** Phase 9 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. Snapshots, diffs, ownership maps and saved views are explicit, local and read-only: snapshots are point-in-time copies of the current inventory, diffs never poll providers and views only filter inventory. Drift checks and policy bundles are invoked explicitly: rules and bundles are deterministic and read-only, checks are manual and proposed actions are never executed. There is no continuous automatic drift monitoring, no background scheduler and no OPA/Cedar-compatible execution or external policy engine. The hash-chained audit export is not a compliance certification. Bundle and evidence-pack attestation use deployment-local HMAC with the existing `PEACLOUD_APPROVAL_SECRET` shared secret: this is not a signed software release, a public-key/third-party signature, SOC2 or any certification, and it is not production readiness. Evidence packs are point-in-time JSON assembled on demand from already-shipped local state; there is no continuous monitoring, provider write, network call or external policy engine. Bundle attestation is advisory by default and is only enforced when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy.
 
 ## Quick start (Docker)
 
@@ -36,7 +36,7 @@ For real costs, point `PEACLOUD_COST_FILE` at a FOCUS-style JSON array or JSONL 
 
 Self-service quotas come from `PEACLOUD_QUOTAS` (JSON array, e.g. `[{"tenant":"demo","max_environments":5,"max_monthly_usd":200}]`). `PEACLOUD_WEBHOOK_SECRET` is the shared secret used to verify GitHub HMAC-SHA256 and GitLab token webhooks; it must be set before the webhook endpoint will accept requests, and it is never logged. See `.env.example` for both.
 
-`PEACLOUD_APPROVAL_SECRET` signs MCP and apply approval tokens. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. The secret is never logged. `PEACLOUD_ALLOW_APPLY` (default `false`) gates mutating apply adapters and must be combined with explicit approval and `confirm=true`; leave it false until a real adapter exists. `PEACLOUD_AUDIT_CHAIN_FILE` optionally persists the hash-chained audit export to a path; when unset the chain is in-memory only. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`). `PEACLOUD_SNAPSHOT_FILE` optionally persists snapshots to a durable JSON file; when unset, snapshots are in-memory only. `PEACLOUD_DRIFT_RULES` optionally loads custom drift rule specs from a JSON list; when unset, only the built-in rules are available.
+`PEACLOUD_APPROVAL_SECRET` is the shared secret for MCP/apply approval tokens, bundle attestation and evidence-pack attestation. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. Rotating it invalidates previously issued attestations. The secret is never logged and is never included in evidence packs. `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` (default `false`) optionally enforces bundle attestation; leave it off unless attestations are issued in the same deployment. HMAC attestation is deployment-local, not a signed release or third-party signature. `PEACLOUD_ALLOW_APPLY` (default `false`) gates mutating apply adapters and must be combined with explicit approval and `confirm=true`; leave it false until a real adapter exists. `PEACLOUD_AUDIT_CHAIN_FILE` optionally persists the hash-chained audit export to a path; when unset the chain is in-memory only. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`). `PEACLOUD_SNAPSHOT_FILE` optionally persists snapshots to a durable JSON file; when unset, snapshots are in-memory only. `PEACLOUD_DRIFT_RULES` optionally loads custom drift rule specs from a JSON list; when unset, only the built-in rules are available.
 
 ## Authentication
 
@@ -145,6 +145,15 @@ python -m pea --role operator --tenant demo bundle-register --spec "$(cat bundle
 python -m pea --role operator --tenant demo bundle-delete my-bundle
 ```
 
+```bash
+# bundle attestation and evidence packs (Phase 9 core preview)
+python -m pea --role operator --tenant demo bundle-attest baseline-v1
+python -m pea --role operator --tenant demo bundle-apply-attestation baseline-v1 '{"token":"TOKEN"}'
+python -m pea --role operator --tenant demo bundle-verify-attestation baseline-v1 TOKEN
+python -m pea --role auditor --tenant demo evidence-pack
+python -m pea --role auditor --tenant demo evidence-verify --pack "$(cat evidence-pack.json)"
+```
+
 ```python
 from pea import PeaCloudClient
 
@@ -200,6 +209,14 @@ Explicit, local and read-only — checks are invoked manually and proposed actio
 
 - **Drift rules:** `GET /api/drift-rules` lists tenant-scoped rules. Built-ins: `unexpected-resource-added` (high), `resource-removed` (high), `state-changed` (high), `owner-removed` (medium) and `region-changed` (medium). Conditions support `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed` with optional `provider`/`from`/`to` filters. `POST /api/drift/check` diffs the latest two snapshots and returns findings plus severity counts; findings are not stored, queued or applied. Custom rules come from `PEACLOUD_DRIFT_RULES` (JSON list) or explicit registration.
 - **Policy bundles:** declarative JSON specs with `name`, `version`, `description`, `author`, a SHA-256 checksum and community trust metadata. Conditions use allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`). Built-ins: `baseline-v1` and `cost-hygiene-v1`. Register via `POST /api/policy-bundles` (`job:create`), evaluate offline via `POST /api/policy-bundles/{name}/evaluate`, export via `GET /api/policy-bundles/{name}/export` (`format: peacloud-policy-bundle-v1`), and delete via `DELETE /api/policy-bundles/{name}` (`job:create`). No global rule registration, OPA/Cedar execution or finding-store writes. The GUI has a Policy page for drift checks and bundle evaluation/export.
+
+## Evidence and attestation
+
+Deployment-local, on demand and verifiable offline — not a signed release or certification.
+
+- **Bundle attestation:** `POST /api/policy-bundles/{name}/attest` issues a stateless HMAC token bound to the bundle's canonical content hash (name/version/checksum/rules), issuer, issue/expiry and tier `attested` (default issuer `local-admin`, TTL 3600s). `POST /api/policy-bundles/{name}/apply-attestation` takes `{"token": "..."}` and records a verified attestation, upgrading bundle trust to `attested`; invalid tokens are rejected. `POST /api/policy-bundles/{name}/verify-attestation` checks a token (`{"token": "..."}`) and returns `valid`, `tier` and `reason`; malformed input does not raise. `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` (default `false`) is the only enforcement gate; attestation is advisory otherwise.
+- **Evidence packs:** `GET /api/evidence/pack` assembles a point-in-time `peacloud-evidence-pack-v1` JSON pack from existing local audit-chain, policy bundle, drift rule, snapshot, drift-check and ownership state for the caller's tenant (`include` narrows the sections). `generated_at` is recorded but excluded from the pack's SHA-256 `content_hash`, so identical state hashes identically. With the approval secret configured the pack has `attestation.tier='attested'` and an HMAC over format + tenant + content hash; otherwise it is `unattested` with no signature. `POST /api/evidence/verify` re-checks format, hash and signature and returns checks/reason without raising. SDK: `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack` and `verify_evidence_pack`.
+- **Scope:** HMAC uses a shared secret in this deployment — no public-key signatures, third-party trust authorities, external policy engines, provider writes or network calls. Packs contain no secrets and are not collected continuously. This is not SOC2 or any certification and does not imply production readiness. The GUI has an Evidence page for these surfaces.
 
 ## Cost-aware operations
 
@@ -322,12 +339,17 @@ Tenant-scoped plans and a durable hash-chained audit export; not a provider writ
 | POST | `/api/policy-bundles/{name}/evaluate` | `resources:read` |
 | GET | `/api/policy-bundles/{name}/export` | `resources:read` |
 | DELETE | `/api/policy-bundles/{name}` | `job:create` |
+| POST | `/api/policy-bundles/{name}/attest` | `job:create` |
+| POST | `/api/policy-bundles/{name}/apply-attestation` | `job:create` |
+| POST | `/api/policy-bundles/{name}/verify-attestation` | `resources:read` |
+| GET | `/api/evidence/pack` | `resources:read` |
+| POST | `/api/evidence/verify` | `resources:read` |
 
 Jobs support `priority` (`low`/`normal`/`high`), `metadata`, `max_attempts` (1–10), idempotency keys, retry backoff, cancellation, and a dead-letter queue.
 
 ## Roadmap
 
-The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit → drift, ownership and saved views → manual drift checks and declarative policy bundles.
+The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit → drift, ownership and saved views → manual drift checks and declarative policy bundles → deployment-local bundle attestation and offline evidence packs.
 
 ## License
 

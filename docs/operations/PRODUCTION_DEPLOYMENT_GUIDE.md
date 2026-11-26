@@ -1,4 +1,4 @@
-# Deployment Guide — v0.26.0
+# Deployment Guide — v0.27.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 
@@ -53,6 +53,14 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - Review bundles before registration: validate the spec, verify its SHA-256 checksum and assess community trust metadata. Register with `pea bundle-register --spec ...` (or `POST /api/policy-bundles`, which requires `job:create`), evaluate offline with `pea bundle-evaluate NAME` (`resources:read`), and export with `pea bundle-export NAME` (`format: peacloud-policy-bundle-v1`). Keep secrets and credentials out of bundles and exports.
 - Bundles are declarative and offline: allowlisted fields/operators only, no OPA/Cedar-compatible engine execution, no global rule registration and no finding-store writes. Bundle registration/deletion requires `job:create`; evaluation and export require `resources:read`.
 
+## Bundle attestation and evidence packs (Phase 9 core preview)
+
+- Protect `PEACLOUD_APPROVAL_SECRET` as the shared HMAC secret used for MCP/apply approvals, bundle attestations and evidence-pack attestation: set the same stable value on every API worker/process that issues or verifies attestations, restrict access, and never log it or place it in job payloads. Rotating it invalidates all previously issued bundle tokens and attested packs, so plan reissuance and re-export after rotation. Empty values generate per-process random secrets.
+- `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is an optional enforcement gate (default `false`). Enable it only if attestations are issued in this deployment; otherwise bundle trust remains advisory. Attestation is HMAC over a canonical bundle content hash, issuer and expiry — deployment-local, not a public-key/third-party signature and not a signed software release.
+- Evidence packs are tenant-scoped, point-in-time `peacloud-evidence-pack-v1` JSON assembled on demand from already-shipped local audit-chain, bundle, drift-rule, snapshot, drift-check and ownership state (`GET /api/evidence/pack` or `pea evidence-pack`, optionally `include`). `generated_at` is excluded from the SHA-256 content hash, so identical state hashes identically. With the secret configured the pack is `attested`; without it, `unattested` with no signature. Packs contain no secrets or credentials, but store exports with restrictive permissions and a defined backup/retention period; a pack is a snapshot, not continuous evidence collection.
+- Verify in CI after export or restore: `python -m pea --role auditor --tenant demo evidence-verify --pack "$(cat evidence-pack.json)"` (or `POST /api/evidence/verify` with the pack body), apply a verified token with `python -m pea --role operator --tenant demo bundle-apply-attestation baseline-v1 '{"token":"TOKEN"}'` (or `POST /api/policy-bundles/{name}/apply-attestation`, `job:create`, rejects invalid tokens), and check it with `python -m pea --role operator --tenant demo bundle-verify-attestation baseline-v1 TOKEN` (or `POST /api/policy-bundles/{name}/verify-attestation`). Verification is read-only and offline: it rechecks format, hash and signature, makes no network/provider calls and cannot detect drift after assembly.
+- This is not SOC2 or any certification, not a signed release and not a production-readiness claim. No external trust authority, real provider adapter, built-in scheduler or automatic monitoring/alerting is provided.
+
 ## Known gaps before internet exposure
 
 - The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
@@ -63,6 +71,6 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - No real LLM/RAG over org documents; agent answers and proposals are deterministic/offline.
 - No signed releases, SBOM signing or SOC2-ready controls/certification.
 - No three design partners running PeaCloud in production.
-- No continuous automatic drift monitoring, external OPA/Cedar-compatible engine execution or signed policy bundles; snapshots, diffs, drift checks, ownership maps, views and local declarative bundles are explicit, offline and read-only.
+- No continuous automatic drift monitoring, external OPA/Cedar-compatible engine execution or public-key signed policy bundles/releases (deployment-local HMAC attestation only); snapshots, diffs, drift checks, ownership maps, views, local declarative bundles and evidence packs are explicit, offline and read-only.
 
 Track these in [`docs/product/ROADMAP.md`](../product/ROADMAP.md).

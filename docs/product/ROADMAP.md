@@ -148,6 +148,27 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** criteria remain open — checks and bundles are explicit, deterministic and read-only, with no automatic monitoring, OPA/Cedar-compatible execution, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
 
+## Phase 9 — Bundle attestation and offline evidence packs (v0.27.0, core shipped)
+
+**Goal:** deployment-local HMAC attestation for policy bundles plus deterministic, verifiable offline governance evidence packs; no signed releases, external trust authorities or continuous monitoring.
+
+- [x] `app/attestation.py`: SHA-256 content hash over canonical bundle name/version/checksum/rules and stateless HMAC tokens (`PEACLOUD_APPROVAL_SECRET`) bound to hash, issuer, issue/expiry and tier `attested`; verification and application of verified tokens tolerate malformed input.
+- [x] Optional `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` enforcement gate (default off); attestation is advisory unless explicitly enabled.
+- [x] `app/evidence.py`: deterministic point-in-time `peacloud-evidence-pack-v1` packs from existing local audit-chain, bundle, drift-rule, snapshot, drift-check and ownership state, with `generated_at` excluded from `content_hash`; HMAC attestation when the shared secret is configured, otherwise unattested.
+- [x] Pack/attestation verification, 5 API endpoints (including explicit bundle-attestation application), SDK methods, CLI commands, a frontend Evidence page and refreshed docs for Phase 9.
+- [ ] Public-key signed bundles.
+- [ ] External trust authorities and third-party signatures.
+- [ ] Automatic monitoring/alerting and continuous evidence collection.
+- [ ] OPA/Cedar-compatible policy engines.
+- [ ] Real provider adapters.
+- [ ] SSO/SAML/SCIM.
+- [ ] High availability (HA).
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Exit:** criteria remain open — attestation is deployment-local HMAC with a shared secret and evidence packs are point-in-time local state, with no public-key/third-party signature, signed release, certification, external engine, provider write, automatic monitoring or production-readiness claim. All unchecked items above are required before exit.
+
 ## Anti-goals
 
 - Do not compete with CyberChef/DevToys on utility breadth; federate to them via plugins.

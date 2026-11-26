@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from app import apply as apply_module
 from app import ask as ask_module
+from app import attestation
 from app import audit_chain
 from app import budgets as cost_budgets
 from app import catalog
@@ -20,6 +21,7 @@ from app import cost as cost_module
 from app import deployment_modes
 from app import drift_rules
 from app import estimates
+from app import evidence
 from app import integrations
 from app import marketplace
 from app import mcp
@@ -47,7 +49,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.26.0'
+VERSION = '0.27.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -344,6 +346,10 @@ class ViewSaveRequest(BaseModel):
     name: str
     filters: dict = {}
     description: str = ''
+
+
+class AttestationVerifyRequest(BaseModel):
+    token: dict = {}
 
 
 @app.get('/api/resources')
@@ -1024,7 +1030,10 @@ def policy_bundle_get(name: str,
 def policy_bundle_evaluate(name: str,
                            principal: Principal = Depends(require_permission('resources:read'))):
     try:
+        attestation.require_attested(name)
         return policy_bundles.evaluate_bundle(name, principal.tenant)
+    except attestation.AttestationError as exc:
+        raise HTTPException(403, str(exc))
     except policy_bundles.BundleError as exc:
         raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
 
@@ -1045,6 +1054,52 @@ def policy_bundle_delete(name: str, request: Request,
         raise HTTPException(404, 'policy bundle not found')
     _chained_audit(principal, 'policy_bundle_deleted', name, {}, request)
     return {'deleted': name, 'tenant': principal.tenant}
+
+
+@app.post('/api/policy-bundles/{name}/attest')
+def policy_bundle_attest(name: str, request: Request,
+                         principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        token = attestation.attest_bundle(name)
+    except attestation.AttestationError as exc:
+        raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
+    _chained_audit(principal, 'policy_bundle_attested', name,
+                   {'tier': token['tier']}, request)
+    return token
+
+
+@app.post('/api/policy-bundles/{name}/apply-attestation')
+def policy_bundle_apply_attestation(name: str, body: AttestationVerifyRequest,
+                                    request: Request,
+                                    principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        attestation.apply_attestation(name, body.token)
+    except attestation.AttestationError as exc:
+        raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
+    _chained_audit(principal, 'policy_bundle_attestation_applied', name, {}, request)
+    return {'applied': True, 'bundle': name}
+
+
+@app.post('/api/policy-bundles/{name}/verify-attestation')
+def policy_bundle_verify_attestation(
+    name: str, body: AttestationVerifyRequest,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return attestation.verify_bundle_attestation(name, body.token)
+
+
+@app.get('/api/evidence/pack')
+def evidence_pack_get(principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return evidence.build_evidence_pack(principal.tenant)
+    except evidence.EvidenceError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post('/api/evidence/verify')
+def evidence_pack_verify(body: dict,
+                         principal: Principal = Depends(require_permission('resources:read'))):
+    return evidence.verify_evidence_pack(body)
 
 
 @app.get('/api/handlers')

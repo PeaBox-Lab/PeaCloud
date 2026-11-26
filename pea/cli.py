@@ -41,6 +41,8 @@ EPILOG = """examples:
   pea --role operator --tenant demo drift-check
   pea --role operator --tenant demo policy-bundles
   pea --role operator --tenant demo bundle-evaluate baseline-v1
+  pea --role admin --tenant demo bundle-attest baseline-v1
+  pea --role operator --tenant demo evidence-pack
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -241,6 +243,17 @@ def build_parser() -> argparse.ArgumentParser:
     bundle_export_cmd.add_argument('name')
     bundle_delete_cmd = sub.add_parser('bundle-delete', help='Delete a custom bundle')
     bundle_delete_cmd.add_argument('name')
+    bundle_attest_cmd = sub.add_parser('bundle-attest', help='Attest a policy bundle with the local secret')
+    bundle_attest_cmd.add_argument('name')
+    bundle_apply_cmd = sub.add_parser('bundle-apply-attestation', help='Apply a verified bundle attestation')
+    bundle_apply_cmd.add_argument('name')
+    bundle_apply_cmd.add_argument('token', help='JSON attestation token')
+    bundle_verify_cmd = sub.add_parser('bundle-verify-attestation', help='Verify a bundle attestation token')
+    bundle_verify_cmd.add_argument('name')
+    bundle_verify_cmd.add_argument('token', help='JSON attestation token')
+    sub.add_parser('evidence-pack', help='Build a tenant-scoped evidence pack')
+    evidence_verify_cmd = sub.add_parser('evidence-verify', help='Verify an evidence pack')
+    evidence_verify_cmd.add_argument('--pack', required=True, help='JSON evidence pack')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -483,6 +496,25 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.export_policy_bundle(args.name)
     if command == 'bundle-delete':
         return client.delete_policy_bundle(args.name)
+    if command == 'bundle-attest':
+        return client.attest_policy_bundle(args.name)
+    if command == 'bundle-apply-attestation':
+        token = json.loads(args.token)
+        if not isinstance(token, dict):
+            raise ValueError('TOKEN must be a JSON object')
+        return client.apply_policy_bundle_attestation(args.name, token)
+    if command == 'bundle-verify-attestation':
+        token = json.loads(args.token)
+        if not isinstance(token, dict):
+            raise ValueError('TOKEN must be a JSON object')
+        return client.verify_policy_bundle_attestation(args.name, token)
+    if command == 'evidence-pack':
+        return client.evidence_pack()
+    if command == 'evidence-verify':
+        pack = json.loads(args.pack)
+        if not isinstance(pack, dict):
+            raise ValueError('--pack must be a JSON object')
+        return client.verify_evidence_pack(pack)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:

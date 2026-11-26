@@ -403,3 +403,28 @@ class PeaCloudClient:
 
     def delete_policy_bundle(self, name: str) -> Dict[str, Any]:
         return self._request('DELETE', f'policy-bundles/{name}')
+
+    def attest_policy_bundle(self, name: str) -> Dict[str, Any]:
+        return self._request('POST', f'policy-bundles/{name}/attest', json_body={})
+
+    def apply_policy_bundle_attestation(
+        self, name: str, token: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        return self._request(
+            'POST', f'policy-bundles/{name}/apply-attestation',
+            json_body={'token': token},
+        )
+
+    def verify_policy_bundle_attestation(
+        self, name: str, token: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        return self._request(
+            'POST', f'policy-bundles/{name}/verify-attestation',
+            json_body={'token': token},
+        )
+
+    def evidence_pack(self) -> Dict[str, Any]:
+        return self._request('GET', 'evidence/pack')
+
+    def verify_evidence_pack(self, pack: Dict[str, Any]) -> Dict[str, Any]:
+        return self._request('POST', 'evidence/verify', json_body=pack)

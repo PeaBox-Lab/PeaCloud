@@ -1,4 +1,4 @@
-# Security Model — v0.26.0
+# Security Model — v0.27.0
 
 ## Trust boundaries
 
@@ -20,6 +20,8 @@
 - **Client → saved views:** views are tenant-scoped records with allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`). Reading and running views require `resources:read`; saving and deleting require `job:create`.
 - **Client → drift rules:** rules are tenant-scoped and read-only; an explicit `POST /api/drift/check` compares local snapshots and never stores findings, queues jobs or contacts providers. Custom specs come from `PEACLOUD_DRIFT_RULES` or explicit registration; there is no background monitoring.
 - **Client → policy bundles:** specs are validated against allowlisted fields and operators, carry a SHA-256 checksum and community trust metadata, and are tenant-scoped. Evaluation reads tenant inventory only and returns read-only findings. Exports are deterministic; no OPA/Cedar execution, global rule registration or finding-store write.
+- **Client → bundle attestation:** `POST /api/policy-bundles/{name}/attest` (`job:create`) issues a deployment-local HMAC token over the bundle's canonical content hash, issuer, issue/expiry and tier `attested`; `apply-attestation` (`job:create`, `{"token": "..."}`) records a verified token and upgrades bundle trust, rejecting invalid tokens; `verify-attestation` (`resources:read`) checks the token without raising on malformed input. Enforcement is off unless `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy.
+- **Local state → evidence packs:** `GET /api/evidence/pack` (`resources:read`) assembles a tenant-scoped, point-in-time pack from existing local governance state; `POST /api/evidence/verify` checks format, hash and signature without fetching live state or writing anything. Packs contain no secrets or environment values.
 
 ## Authorization
 
@@ -83,6 +85,14 @@ Permissions are enforced server-side through `require_permission(...)`:
 - There is no automatic or background drift monitoring, no built-in scheduler and no OPA/Cedar-compatible execution.
 - This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no real LLM/RAG, no hosted BYOC tier and no provider write path.
 
+## Bundle attestation and evidence pack security (Phase 9 core preview)
+
+- Attestation and pack signatures are HMACs with the existing `PEACLOUD_APPROVAL_SECRET` shared secret. Anyone able to read that secret can issue attestations, so protect it like the MCP/apply approval secret and never log it. This is not a public-key signature, a third-party signature or a signed software release; rotating the secret invalidates all earlier attestations and attested packs.
+- Bundle tokens are bound to the canonical content hash (name/version/checksum/rules), issuer, issue/expiry and tier `attested`; changed bundles and expired tokens do not verify. `require_attested(name)` enforces attestation only when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy (default `false`); otherwise trust is advisory. Verification failures are returned as valid/tier/reason rather than raised.
+- Evidence packs are point-in-time and tenant-scoped: assembly and verification apply to the caller's tenant and use only existing local state. `generated_at` is excluded from the content hash, so identical state hashes identically; verification cannot detect drift after assembly and is not continuous monitoring.
+- Packs and exports contain no secrets, credentials or environment values; the shared secret and HMAC input are never embedded as retrievable secret data. Reads and verification require `resources:read`, are scoped to the caller's tenant and make no provider writes, network calls or external policy-engine calls.
+- This is not SOC2 or any certification, not a production-readiness claim and not a compliance assurance. There is still no real LLM/RAG, no hosted BYOC tier, no high-availability topology and no real provider write path.
+
 ## Current limitations
 
 - The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
@@ -103,3 +113,5 @@ Permissions are enforced server-side through `require_permission(...)`:
 8. Keep `PEACLOUD_ALLOW_APPLY=false` until a real provider adapter exists; use `dry-run` for previews and prefer `provider-stub` where no mutation is intended.
 9. Set `PEACLOUD_SNAPSHOT_FILE` to a backed-up path with restrictive permissions if snapshot durability is needed; snapshots are in-memory when unset and contain normalized resource data only.
 10. Review any `PEACLOUD_DRIFT_RULES` specs and policy bundles before use, including checksum verification; drift checks are explicit and read-only and there is no built-in scheduler.
+11. Keep `PEACLOUD_APPROVAL_SECRET` stable across every process that issues or verifies attestations; restrict access and plan for reissuance because rotation invalidates old bundle tokens and attested evidence packs.
+12. Optionally set `PEACLOUD_REQUIRE_ATTESTED_BUNDLES=true` only if you issue attestations locally; verify exported packs in CI with `POST /api/evidence/verify` or `pea evidence-verify`. HMAC attestation is deployment-local and is not a signed release or certification.

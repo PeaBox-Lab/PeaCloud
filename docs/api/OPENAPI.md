@@ -118,6 +118,11 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | POST | `/api/policy-bundles/{name}/evaluate` | `resources:read` | Evaluate a bundle offline against tenant inventory |
 | GET | `/api/policy-bundles/{name}/export` | `resources:read` | Export a bundle as `peacloud-policy-bundle-v1` |
 | DELETE | `/api/policy-bundles/{name}` | `job:create` | Delete a tenant bundle |
+| POST | `/api/policy-bundles/{name}/attest` | `job:create` | Issue a deployment-local HMAC bundle attestation token |
+| POST | `/api/policy-bundles/{name}/apply-attestation` | `job:create` | Record a verified `{token}` and upgrade bundle trust to `attested` |
+| POST | `/api/policy-bundles/{name}/verify-attestation` | `resources:read` | Verify `{token}` and return valid/tier/reason |
+| GET | `/api/evidence/pack` | `resources:read` | Assemble a point-in-time `peacloud-evidence-pack-v1` JSON pack |
+| POST | `/api/evidence/verify` | `resources:read` | Verify a pack body and return checks/reason |
 
 ### Enqueue parameters
 
@@ -218,9 +223,19 @@ Explicit, deterministic and read-only throughout. Checks are invoked by the call
 
 CLI equivalents: `drift-rules`, `drift-check`, `policy-bundles`, `policy-bundle NAME`, `bundle-evaluate NAME`, `bundle-export NAME`, `bundle-register [--spec JSON]` and `bundle-delete NAME`. SDK methods: `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle` and `delete_policy_bundle`.
 
+### Bundle attestation and evidence packs (Phase 9 core preview)
+
+Deployment-local and offline throughout: HMAC uses the existing `PEACLOUD_APPROVAL_SECRET` shared secret and is not a software-release signature, a public-key/third-party signature or a certification. No network calls, provider writes or external policy engines are involved.
+
+1. **Token issue → apply → verify:** `POST /api/policy-bundles/{name}/attest` (`job:create`) issues a stateless HMAC token bound to `content_hash(name)` — SHA-256 over the canonical bundle `name`, `version`, `checksum` and `rules` — plus issuer (`local-admin` by default), issue/expiry and tier `attested` (TTL 3600 seconds by default). Any change to the bundle invalidates the token. `POST /api/policy-bundles/{name}/apply-attestation` (`job:create`) takes `{"token": "..."}`, verifies it and records the attestation, upgrading `bundle.trust` to `attested`; invalid tokens are rejected. It wraps the in-process `apply_attestation(name, token)` helper. `POST /api/policy-bundles/{name}/verify-attestation` (`resources:read`) takes `{"token": "..."}` and returns `valid`, `tier` and `reason`; malformed input returns a reason instead of raising. `attested_bundles()` lists attested names and `require_attested(name)` enforces attestation only when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy (default off). Attestation is advisory by default. Rotating the shared secret invalidates earlier tokens.
+2. **Evidence pack:** `GET /api/evidence/pack` (`resources:read`, optional `include`) assembles a point-in-time `peacloud-evidence-pack-v1` JSON pack for the caller's tenant from existing local state: `audit_chain`, `policy_bundles`, `drift_rules`, `snapshots`, `drift_check` and `ownership`. `generated_at` is recorded but excluded from the pack's SHA-256 `content_hash`, so identical state hashes identically. With the approval secret configured, `attestation.tier` is `attested` and carries an HMAC over format + tenant + content hash; otherwise it is `unattested` with no signature. Packs contain no secrets or environment values.
+3. **Pack verification:** `POST /api/evidence/verify` (`resources:read`) takes the pack object as its body, checks the format, recomputes the content hash and verifies the signature, and returns checks/reason without raising on malformed input. Verification is read-only and does not fetch live state: it cannot detect drift after the pack was assembled and is not continuous monitoring.
+
+CLI equivalents: `bundle-attest NAME`, `bundle-apply-attestation NAME TOKEN` (TOKEN is a JSON object), `bundle-verify-attestation NAME TOKEN`, `evidence-pack` and `evidence-verify [--pack JSON]`. SDK methods: `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack` and `verify_evidence_pack`.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–8); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle` and `delete_policy_bundle`:
+Everything above is available through the `pea` CLI (Phases 1–9); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`, `drift_rules`, `run_drift_check`, `policy_bundles`, `register_policy_bundle`, `policy_bundle`, `evaluate_policy_bundle`, `export_policy_bundle`, `delete_policy_bundle`, `attest_policy_bundle`, `apply_policy_bundle_attestation`, `verify_policy_bundle_attestation`, `evidence_pack` and `verify_evidence_pack`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -285,6 +300,11 @@ python -m pea --role operator --tenant demo bundle-evaluate baseline-v1
 python -m pea --role operator --tenant demo bundle-export baseline-v1
 python -m pea --role operator --tenant demo bundle-register --spec "$(cat bundle.json)"
 python -m pea --role operator --tenant demo bundle-delete my-bundle
+python -m pea --role operator --tenant demo bundle-attest baseline-v1
+python -m pea --role operator --tenant demo bundle-apply-attestation baseline-v1 '{"token":"TOKEN"}'
+python -m pea --role operator --tenant demo bundle-verify-attestation baseline-v1 TOKEN
+python -m pea --role auditor --tenant demo evidence-pack
+python -m pea --role auditor --tenant demo evidence-verify --pack "$(cat evidence-pack.json)"
 python -m pea --json metrics
 ```
 

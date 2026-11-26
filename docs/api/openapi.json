@@ -3,7 +3,7 @@
   "info": {
     "title": "PeaCloud",
     "description": "PeaCloud control-plane API. Authenticate with a Bearer JWT in production, or explicit X-Role/X-Tenant headers in developer preview.",
-    "version": "0.26.0"
+    "version": "0.27.0"
   },
   "paths": {
     "/api/health": {
@@ -1914,6 +1914,191 @@
         }
       }
     },
+    "/api/policy-bundles/{name}/attest": {
+      "post": {
+        "summary": "Policy Bundle Attest",
+        "operationId": "policy_bundle_attest_api_policy_bundles__name__attest_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/policy-bundles/{name}/apply-attestation": {
+      "post": {
+        "summary": "Policy Bundle Apply Attestation",
+        "operationId": "policy_bundle_apply_attestation_api_policy_bundles__name__apply_attestation_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttestationVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/policy-bundles/{name}/verify-attestation": {
+      "post": {
+        "summary": "Policy Bundle Verify Attestation",
+        "operationId": "policy_bundle_verify_attestation_api_policy_bundles__name__verify_attestation_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttestationVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evidence/pack": {
+      "get": {
+        "summary": "Evidence Pack Get",
+        "operationId": "evidence_pack_get_api_evidence_pack_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evidence/verify": {
+      "post": {
+        "summary": "Evidence Pack Verify",
+        "operationId": "evidence_pack_verify_api_evidence_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/handlers": {
       "get": {
         "summary": "Handlers",
@@ -2286,6 +2471,18 @@
           "question"
         ],
         "title": "AskRequest"
+      },
+      "AttestationVerifyRequest": {
+        "properties": {
+          "token": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Token",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "title": "AttestationVerifyRequest"
       },
       "CatalogRequest": {
         "properties": {

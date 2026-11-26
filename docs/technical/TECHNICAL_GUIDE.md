@@ -1,4 +1,4 @@
-# Technical Guide — v0.26.0
+# Technical Guide — v0.27.0
 
 ## Components
 
@@ -34,6 +34,8 @@
 | Ownership/views | Tag-derived ownership maps, cost correlation, saved read-only filters | `app/ownership.py` |
 | Drift rules | Tenant-scoped rule registry, explicit snapshot checks, severity counts | `app/drift_rules.py` |
 | Policy bundles | Validated declarative JSON specs, checksums, offline evaluation/export | `app/policy_bundles.py` |
+| Bundle attestation | Stateless HMAC tokens bound to canonical bundle content hashes | `app/attestation.py` |
+| Evidence packs | Deterministic point-in-time offline governance packs and verification | `app/evidence.py` |
 
 ## Configuration
 
@@ -51,7 +53,8 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_BUDGETS`: JSON array of monthly budgets; `PEACLOUD_COST_APPROVAL_THRESHOLD` sets the USD approval gate (default 10).
 - `PEACLOUD_QUOTAS`: JSON array of tenant quota specs (`tenant`, `max_environments`, `max_monthly_usd`); empty uses the built-in defaults (5 environments, $200/month).
 - `PEACLOUD_WEBHOOK_SECRET`: shared secret for GitHub HMAC-SHA256 / GitLab token webhooks; webhook requests return 503 until it is configured (secret is never logged).
-- `PEACLOUD_APPROVAL_SECRET`: HMAC secret for MCP and apply approval tokens; empty generates a random per-process secret. Set a stable value in multi-worker deployments so tokens verify across processes (secret is never logged).
+- `PEACLOUD_APPROVAL_SECRET`: shared HMAC secret for MCP/apply approval tokens, bundle attestation and evidence-pack attestation; empty generates a random per-process secret. Set a stable value in multi-worker deployments so tokens and packs verify across processes (secret is never logged or written into packs). Rotation invalidates earlier attestations.
+- `PEACLOUD_REQUIRE_ATTESTED_BUNDLES`: optional enforcement gate, default `false`. When truthy, `require_attested(name)` rejects bundles without a verified attestation; otherwise attestation is advisory.
 - `PEACLOUD_ALLOW_APPLY`: default `false`. Enables mutating apply adapters only after explicit approval and `confirm=true`; keep false until a real adapter exists.
 - `PEACLOUD_AUDIT_CHAIN_FILE`: optional path for atomically written hash-chain persistence; unset means the chain is in-memory only.
 - `PEACLOUD_SNAPSHOT_FILE`: optional path for durable JSON snapshot persistence; unset means snapshots are in-memory only.
@@ -90,6 +93,14 @@ Execution is explicit and deterministic: checks are invoked by the caller, evalu
 `app/drift_rules.py` holds a tenant-scoped registry: built-ins `unexpected-resource-added`, `resource-removed`, `state-changed` (high), `owner-removed` and `region-changed` (medium), plus custom rules from `PEACLOUD_DRIFT_RULES` or explicit registration. Conditions use `resource_added`, `resource_removed`, `state_changed`, `field_changed` and `tag_removed` with optional `provider`/`from`/`to` filters. `run_drift_check(tenant)` diffs the latest two local snapshots and returns findings plus severity counts; it never writes findings to a store, queues jobs or touches providers.
 
 `app/policy_bundles.py` validates declarative JSON bundles (`name`, `version`, `description`, `author`, a SHA-256 checksum and community trust metadata), restricting conditions to allowlisted fields (`name`, `provider`, `type`, `region`, `state`, `source`, `tags.owner`, `tags.team`, `tags.cost_center`, `tags.environment`) and operators (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`). Built-ins are `baseline-v1` and `cost-hygiene-v1`. `evaluate_bundle` reads tenant inventory only and returns read-only findings; `export_bundle` emits `format: peacloud-policy-bundle-v1`. There is no global policy rule registration, OPA/Cedar execution or finding-store write.
+
+## Bundle attestation and evidence execution model
+
+`app/attestation.py` hashes a bundle's canonical name/version/checksum/rules (`content_hash`) and issues stateless HMAC tokens over that hash plus issuer (`local-admin` by default), issue/expiry and tier `attested` (TTL 3600 seconds by default). `verify_bundle_attestation` returns valid/tier/reason without raising on malformed input; `apply_attestation` records a verified attestation and upgrades bundle trust; `require_attested` enforces attestation only when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy (default off). The API exposes issue, explicit apply (`POST /api/policy-bundles/{name}/apply-attestation`, `job:create`, body `{"token": "..."}`, rejects invalid tokens) and verify (`resources:read`) steps. The HMAC is deployment-local with the shared `PEACLOUD_APPROVAL_SECRET`: it is not a public-key or third-party signature, not a signed software release and not a certification.
+
+`app/evidence.py` assembles `peacloud-evidence-pack-v1` packs on demand from already-shipped local state: `audit_chain`, `policy_bundles`, `drift_rules`, `snapshots`, `drift_check` and `ownership`. Assembly is point-in-time and tenant-scoped; `generated_at` is recorded but excluded from the SHA-256 `content_hash`, so identical state hashes identically. The pack carries `attestation.tier='attested'` with an HMAC over format + tenant + content hash when the approval secret is configured, otherwise `unattested` with no signature. `verify_evidence_pack` recomputes the hash and signature and returns checks/reason without raising; verification is read-only and uses no live state.
+
+There is no background scheduler, continuous monitoring, provider write, network call or external policy engine here. Packs contain no secrets or environment values and cannot detect drift after assembly. This is not production readiness or SOC2.
 
 ## Local verification
 
