@@ -1,4 +1,4 @@
-# Security Model — v0.31.0
+# Security Model — v0.32.0
 
 ## Trust boundaries
 
@@ -35,6 +35,9 @@
 - **Ambient credentials → provider apply:** SDK env/shared config/workload identity/managed identity/kubeconfig credentials are supplied by the deployment. PeaCloud never reads, stores, exports or invents credentials; no secret belongs in `PEACLOUD_INVENTORY_SOURCES`, plan payloads, logs or exports, and redaction strips token/secret/password/key/credential keys. Revoke credentials in provider IAM; removing a source from `PEACLOUD_PROVIDER_APPLY_SOURCES` stops further actions, but instantaneous IAM revocation detection is not claimed.
 - **Credential plan → provider state:** `GET /api/provider-apply/credential-plan` expands safe source metadata plus Phase 11 discovery sources, checks adapter availability locally via `build_provider` only, imports no SDK, makes no network call and isolates per-source errors. It grants no access and is not credential discovery.
 - **Client → guarded real apply:** all gates must hold — existing HMAC approval token (`PEACLOUD_APPROVAL_SECRET`), `confirm=true`, risk/role gate, `PEACLOUD_ALLOW_APPLY=true`, `PEACLOUD_ALLOW_PROVIDER_APPLY=true` and a non-empty source allowlist. Capabilities are narrow (AWS: `tag_resource`/`start`/`stop`; Azure/GCP: `start`/`stop`; Kubernetes: none; resize/delete unsupported everywhere), and adapters are registered only by explicit call. Every apply enters the existing hash-chained audit trail; `provider_apply` also keeps redacted local records.
+- **Operator → cost-proof reconciliation:** FOCUS rows, source metadata (including required ISO period dates), expected values, observed preview states and case-study assumptions come from the caller. No export, savings figure or provider-console proof is bundled; no cloud API is called and no credential is read, stored or exported. Inputs are validated (30-day proration, a single detected currency matching any declared currency, allowed actions and guardrails) and sensitive-looking fields are redacted.
+- **Cost proof → plan-only handoffs:** rightsizing acceptance creates an AWS `peacloud:rightsizing=accepted` tag plan without approval or execution; preview planning creates a guarded plan, and verification evaluates caller-supplied observed states. No autonomous apply, resize, delete or real environment provisioning/destruction occurs.
+- **Cost proof → audit/evidence:** all seven cost-proof actions enter the existing hash-chained audit trail; `GET /api/evidence/pack` includes a `cost_proof` section with no secrets. Report hashes use SHA-256; HMAC with the deployment-local `PEACLOUD_APPROVAL_SECRET` is an integrity hint only, not a signed software release or third-party attestation.
 
 ## Authorization
 
@@ -142,6 +145,16 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **Audit and records:** every apply is captured in the existing tenant-scoped hash-chained audit trail; `provider_apply` additionally keeps a redacted local record list, clearable by an ops/test helper. This is an integrity trail, not SOC2 or compliance certification.
 - **Explicit non-claims:** no autonomous operations, hosted BYOC, signed software releases/SBOM signing, SOC2, real LLM/RAG, SSO/SAML/SCIM, multi-worker HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence. Phase 10 scheduling stays opt-in, Phase 11 remains heuristic/read-only and Phase 12 signatures remain policy-bundle-only.
 
+## Cost proof security (Phase 14 core preview)
+
+- **Operator-supplied trust boundary:** reconciliation consumes only FOCUS rows supplied through the API/CLI. The caller supplies `source.period_start`/`source.period_end` (required ISO dates), currency, cost basis, optional expected values and threshold; defaults use an illustrative local rate card, **not** a cloud price list. `source.content_sha256` binds the report to those rows. No FOCUS export, savings figure or provider-console proof ships with PeaCloud and no costs are invented.
+- **Validation boundaries:** mixed currencies are rejected, a declared currency must match the detected currency, and monthly expected values are prorated on a documented 30-day basis. The gate fails on total variance above the threshold or unmatched export resources; it is evidence about the supplied export only.
+- **Deployment-local integrity hint:** reports and case studies carry a SHA-256 `content_hash` and, when `PEACLOUD_APPROVAL_SECRET` is configured, an HMAC over the canonical document. Anyone with the secret can produce the HMAC, rotation invalidates earlier attestations, and it is not a public-key/third-party signature, signed software release/SBOM signing, SOC2 evidence or compliance certification.
+- **No credentials, no live cloud calls:** the module performs no provider SDK call, network request or ambient credential access. It reads no billing API and stores no credentials. Sensitive-looking fields are redacted from reports and the evidence-pack `cost_proof` section.
+- **No autonomous apply:** rightsizing acceptance is a plan-only AWS tag handoff (`peacloud:rightsizing=accepted`) that never approves, executes, stops, resizes or deletes. Preview plans allow only Phase 13-supported actions with required tags, positive budget and `ttl_seconds <= 600`; verification relies on operator-supplied observed states, where teardown means stopped/terminated/deleted/absent, not proven destruction. `delivered_in_time` is wall-clock time from plan creation to verification, not provider-delivery measurement. No real environment is provisioned or destroyed.
+- **Storage and audit:** reconciliation, preview and case-study stores are in-memory and process-local and are lost on restart. All seven cost-proof API actions enter the existing hash-chained audit trail; evidence packs include a `cost_proof` section with no secrets.
+- **Explicit non-claims:** no persisted/durable cost-proof store, automatic monitoring, automatic provider state verification, real LLM/RAG, hosted BYOC, SSO/SAML/SCIM, signed software releases, SOC2, production readiness or design-partner evidence. Savings remain `unclaimed` unless separately verified and supplied by an operator.
+
 ## Current limitations
 
 - The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
@@ -157,6 +170,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Phase 12 signatures protect policy bundles only with locally managed Ed25519 keys; there is no signed software release/SBOM signing, certificate/CA, third-party endorsement or hosted trust authority, and public-key operations need optional `cryptography`.
 - External engines are explicit opt-in service calls with no embedded engine binary, no automatic policy monitoring and no provider writes; the only egress is an allowlisted endpoint on explicit evaluation.
 - No real LLM/RAG, hosted BYOC tier, multi-worker HA-safe scheduling or HA-safe provider idempotency, SSO/SAML/SCIM, signed software releases/SBOM signing, SOC2 certification or design-partner production evidence exists; IAM revocation is not detected instantaneously.
+- Cost-proof reconciliation, preview and case-study stores are in-memory and process-local with no durable persistence. Reconciliation consumes operator-supplied FOCUS rows only, rightsizing acceptance is plan-only and preview verification uses operator-supplied observed states — there is no automatic provider state verification, live environment provisioning or measured provider delivery time.
 
 ## Production checklist
 
@@ -185,3 +199,5 @@ Permissions are enforced server-side through `require_permission(...)`:
 23. Configure ambient credentials in the SDK/IAM layer only; never place secrets in `PEACLOUD_INVENTORY_SOURCES`, job payloads, logs or exports. Revoke credentials in provider IAM and remove sources from the allowlist when needed; do not assume instantaneous IAM revocation detection.
 24. Review `GET /api/provider-apply/capabilities` and the read-only `GET /api/provider-apply/credential-plan` before registering adapters; register `provider-*` adapters explicitly and keep redacted local records under access control.
 25. Pass `context.idempotency_key` and run one worker until HA-safe idempotency exists; treat rollback as best-effort inverse actions, verify the hash-chained audit trail, and do not treat provider writes as autonomous operations.
+26. For cost proof, supply a real FOCUS export with ISO period dates yourself; run `pea cost-reconcile` in CI and treat exit `2` as a gate failure. Keep `PEACLOUD_APPROVAL_SECRET` stable for report HMAC and treat it only as a deployment-local integrity hint.
+27. Verify the hash-chained audit trail and the evidence-pack `cost_proof` section; assume reports are lost on restart. Treat rightsizing acceptance as a plan-only tag handoff and preview verification as operator-observed state, not proof of destruction or provider delivery time.

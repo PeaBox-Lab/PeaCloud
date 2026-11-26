@@ -289,6 +289,44 @@ export class PeaCloudClient {
       method: 'POST', body: '{}',
     });
   }
+
+  reconcileFocus(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/cost-proof/reconcile', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+  }
+
+  costReconciliations(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/cost-proof/reconciliations');
+  }
+
+  acceptRightsizing(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/cost-proof/rightsizing/accept', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+  }
+
+  planPreview(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/cost-proof/preview/plan', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+  }
+
+  verifyPreview(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/cost-proof/preview/verify', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+  }
+
+  publishCaseStudy(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/api/cost-proof/case-study', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+  }
+
+  costCaseStudies(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/cost-proof/case-studies');
+  }
 }
 
 export default PeaCloudClient;

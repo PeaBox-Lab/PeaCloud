@@ -1,0 +1,41 @@
+# Example only — copy into .github/workflows/ in the repository that owns the export.
+# No cost figures are embedded; FOCUS_EXPORT must be supplied by the runner.
+name: Cost gate
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cost-gate:
+    runs-on: ubuntu-latest
+    env:
+      FOCUS_EXPORT: /tmp/focus-export.csv
+      PEACLOUD_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+
+      # Replace this step with your organisation's authenticated export download.
+      # Never commit the export or billing credentials to the repository.
+      - name: Provide real FOCUS export
+        run: |
+          test -f "$FOCUS_EXPORT" || {
+            echo "FOCUS_EXPORT must point at a real, locally available export" >&2
+            exit 1
+          }
+
+      - name: Reconcile and gate
+        run: |
+          PYTHONPATH=. python -m pea.cli cost-reconcile \
+            --file "$FOCUS_EXPORT" \
+            --format csv \
+            --source-name ci-focus-export \
+            --cost-basis billed \
+            --max-variance 10

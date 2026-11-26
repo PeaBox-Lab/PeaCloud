@@ -118,7 +118,7 @@ def test_evidence_pack_build_and_verify():
     assert pack['attestation']['tier'] == 'attested'
     assert set(pack['sections']) == {
         'audit_chain', 'policy_bundles', 'drift_rules',
-        'snapshots', 'drift_check', 'ownership',
+        'snapshots', 'drift_check', 'ownership', 'cost_proof',
     }
     assert c.get('/api/evidence/pack', headers=headers(tenant='other')).json()['tenant'] == 'other'
 

@@ -1,0 +1,20 @@
+# Example only — copy into .gitlab-ci.yml in the repository that owns the export.
+# No cost figures are embedded; FOCUS_EXPORT must be supplied by the runner.
+stages:
+  - cost-gate
+
+cost-gate:
+  stage: cost-gate
+  image: python:3.12-slim
+  variables:
+    FOCUS_EXPORT: /tmp/focus-export.csv
+    PEACLOUD_URL: http://localhost:8000
+  script:
+    - pip install -r requirements.txt
+    # Replace this with your organisation's authenticated export download.
+    # Never commit the export or billing credentials to the repository.
+    - test -f "$FOCUS_EXPORT" || { echo "FOCUS_EXPORT must point at a real, locally available export" >&2; exit 1; }
+    - PYTHONPATH=. python -m pea.cli cost-reconcile --file "$FOCUS_EXPORT" --format csv --source-name ci-focus-export --cost-basis billed --max-variance 10
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "web"

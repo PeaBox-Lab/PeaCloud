@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import audit_chain, drift_rules, evidence, inventory, ownership
+from app import audit_chain, cost_proof, drift_rules, evidence, inventory, ownership
 from app import policy_bundles, snapshots
 from app.evidence import (
     APPROVAL_ENV,
@@ -81,6 +81,7 @@ _DEFAULT_SECTIONS = {
     'snapshots': {'snapshots': [{'id': 'snap-1'}], 'diff': {'added': []}},
     'drift_check': {'findings': [], 'summary': {'findings': 0}},
     'ownership': {'owners': {}, 'summary': {'total_resources': 0}},
+    'cost_proof': {'reconciliations': [], 'previews': [], 'case_studies': []},
 }
 
 
@@ -128,6 +129,11 @@ def _patch_upstream(monkeypatch, overrides=None):
         calls.append(('ownership', tenant))
         return copy.deepcopy(values['ownership'])
 
+    def fake_cost_proof(tenant):
+        calls.append(('cost_proof', tenant))
+        return copy.deepcopy(values['cost_proof'])
+
+    monkeypatch.setattr(cost_proof, 'evidence_snapshot', fake_cost_proof)
     monkeypatch.setattr(audit_chain, 'export_chain', fake_export_chain)
     monkeypatch.setattr(policy_bundles, 'list_bundles', fake_list_bundles)
     monkeypatch.setattr(policy_bundles, 'export_bundle', fake_export_bundle)
@@ -180,6 +186,11 @@ def _patch_tenant_aware_upstream(monkeypatch):
         calls.append(('ownership', tenant))
         return {'tenant': tenant, 'owners': {}}
 
+    def proof(tenant):
+        calls.append(('cost_proof', tenant))
+        return {'tenant': tenant, 'case_studies': []}
+
+    monkeypatch.setattr(cost_proof, 'evidence_snapshot', proof)
     monkeypatch.setattr(audit_chain, 'export_chain', chain)
     monkeypatch.setattr(policy_bundles, 'list_bundles', bundles)
     monkeypatch.setattr(policy_bundles, 'export_bundle', bundle)
@@ -200,7 +211,7 @@ def test_constants_and_canonical_json():
     assert APPROVAL_ENV == 'PEACLOUD_APPROVAL_SECRET'
     assert set(SECTIONS) == {
         'audit_chain', 'policy_bundles', 'drift_rules',
-        'snapshots', 'drift_check', 'ownership',
+        'snapshots', 'drift_check', 'ownership', 'cost_proof',
     }
     assert issubclass(EvidenceError, Exception)
     assert _canonical({'b': 1, 'a': {'d': 2, 'c': 3}}) == (

@@ -23,7 +23,7 @@ import os
 import time
 from typing import Any, Iterable, Optional
 
-from app import audit_chain, drift_rules, ownership, policy_bundles, snapshots
+from app import audit_chain, cost_proof, drift_rules, ownership, policy_bundles, snapshots
 
 APPROVAL_ENV = 'PEACLOUD_APPROVAL_SECRET'
 FORMAT = 'peacloud-evidence-pack-v1'
@@ -36,6 +36,7 @@ SECTIONS = (
     'snapshots',
     'drift_check',
     'ownership',
+    'cost_proof',
 )
 
 
@@ -142,6 +143,10 @@ def _collect_ownership(tenant: str) -> Any:
     return ownership.ownership_map(tenant)
 
 
+def _collect_cost_proof(tenant: str) -> Any:
+    return cost_proof.evidence_snapshot(tenant)
+
+
 _COLLECTORS = {
     'audit_chain': _collect_audit_chain,
     'policy_bundles': _collect_policy_bundles,
@@ -149,6 +154,7 @@ _COLLECTORS = {
     'snapshots': _collect_snapshots,
     'drift_check': _collect_drift_check,
     'ownership': _collect_ownership,
+    'cost_proof': _collect_cost_proof,
 }
 
 

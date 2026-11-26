@@ -19,6 +19,7 @@ from app import audit_chain
 from app import budgets as cost_budgets
 from app import catalog
 from app import cost as cost_module
+from app import cost_proof
 from app import deployment_modes
 from app import discovery
 from app import drift_rules
@@ -57,7 +58,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.31.0'
+VERSION = '0.32.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -415,6 +416,38 @@ class EngineRegisterRequest(BaseModel):
 
 class EngineEvaluateRequest(BaseModel):
     resources: Optional[list[dict]] = None
+
+
+class CostReconcileRequest(BaseModel):
+    rows: list[dict] = []
+    source: dict = {}
+    cost_basis: str = 'billed'
+    threshold_pct: float = 10.0
+    expected: Optional[dict] = None
+
+
+class RightsizingAcceptRequest(BaseModel):
+    recommendation_id: str
+    idempotency_key: str
+
+
+class PreviewPlanRequest(BaseModel):
+    name: str
+    resources: list[dict] = []
+    idempotency_key: str
+    max_monthly_usd: float
+    ttl_seconds: int = 600
+
+
+class PreviewVerifyRequest(BaseModel):
+    proof_id: str
+    observed_states: dict = {}
+
+
+class CaseStudyRequest(BaseModel):
+    reconciliation_id: str
+    assumptions: list[str] = []
+    verified_savings_usd: Optional[float] = None
 
 
 @app.get('/api/resources')
@@ -992,6 +1025,119 @@ def provider_apply_records_clear(
         principal, 'provider_apply_records_cleared', 'provider-apply', {}, request
     )
     return result
+
+
+@app.post('/api/cost-proof/reconcile')
+def cost_proof_reconcile(
+    body: CostReconcileRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        report = cost_proof.reconcile_focus(
+            principal.tenant, body.rows, body.source, body.cost_basis,
+            body.threshold_pct, body.expected,
+        )
+    except cost_proof.CostProofError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'cost_reconciled', 'cost-proof',
+        {'id': report['id'], 'passed': report['gate']['passed']}, request,
+    )
+    return report
+
+
+@app.get('/api/cost-proof/reconciliations')
+def cost_proof_reconciliations(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return cost_proof.reconciliations(principal.tenant)
+
+
+@app.post('/api/cost-proof/rightsizing/accept')
+def cost_proof_rightsizing_accept(
+    body: RightsizingAcceptRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        result = cost_proof.accept_rightsizing(
+            principal.tenant, body.recommendation_id, body.idempotency_key,
+        )
+    except cost_proof.CostProofError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'rightsizing_accepted', 'cost-proof',
+        {'plan_id': result['plan']['id'], 'recommendation_id': body.recommendation_id},
+        request,
+    )
+    return result
+
+
+@app.post('/api/cost-proof/preview/plan')
+def cost_proof_preview_plan(
+    body: PreviewPlanRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        result = cost_proof.plan_preview(
+            principal.tenant, body.name, body.resources, body.idempotency_key,
+            body.max_monthly_usd, body.ttl_seconds,
+        )
+    except cost_proof.CostProofError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'preview_environment_planned', 'cost-proof',
+        {'proof_id': result['proof']['id'], 'plan_id': result['plan']['id']}, request,
+    )
+    return result
+
+
+@app.post('/api/cost-proof/preview/verify')
+def cost_proof_preview_verify(
+    body: PreviewVerifyRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        proof = cost_proof.verify_preview(
+            principal.tenant, body.proof_id, body.observed_states,
+        )
+    except cost_proof.CostProofError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'preview_environment_verified', 'cost-proof',
+        {'proof_id': proof['id'], 'passed': proof['passed']}, request,
+    )
+    return proof
+
+
+@app.post('/api/cost-proof/case-study')
+def cost_proof_case_study(
+    body: CaseStudyRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        study = cost_proof.build_case_study(
+            principal.tenant, body.reconciliation_id, body.assumptions,
+            body.verified_savings_usd,
+        )
+    except cost_proof.CostProofError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'cost_case_study_published', 'cost-proof',
+        {'id': study['id'], 'reconciliation_id': body.reconciliation_id}, request,
+    )
+    return study
+
+
+@app.get('/api/cost-proof/case-studies')
+def cost_proof_case_studies(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return cost_proof.case_studies(principal.tenant)
 
 
 def _not_found_error(exc: Exception) -> bool:

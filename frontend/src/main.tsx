@@ -111,6 +111,17 @@ function App() {
   const [rightsizing, setRightsizing] = useState<any[]>([]);
   const [estimatePlan, setEstimatePlan] = useState('{"resources":[{"type":"Virtual machine","count":1,"monthly_usd":100}]}');
   const [estimateResult, setEstimateResult] = useState<any>(null);
+  const [focusRows, setFocusRows] = useState('[]');
+  const [focusPeriodStart, setFocusPeriodStart] = useState('');
+  const [focusPeriodEnd, setFocusPeriodEnd] = useState('');
+  const [reconciliationResult, setReconciliationResult] = useState<any>(null);
+  const [reconciliationList, setReconciliationList] = useState<any[]>([]);
+  const [caseStudies, setCaseStudies] = useState<any[]>([]);
+  const [caseAssumptions, setCaseAssumptions] = useState('[]');
+  const [previewResources, setPreviewResources] = useState('[]');
+  const [previewBudget, setPreviewBudget] = useState('50');
+  const [previewStates, setPreviewStates] = useState('{}');
+  const [previewResult, setPreviewResult] = useState<any>(null);
   const [templates, setTemplates] = useState<any[]>([]);
   const [workflowList, setWorkflowList] = useState<any[]>([]);
   const [integrations, setIntegrations] = useState<any[]>([]);
@@ -298,6 +309,82 @@ function App() {
         body: JSON.stringify({ plan })
       }));
       setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadCostProof() {
+    try {
+      const [reports, studies] = await Promise.all([
+        sdk.costReconciliations(),
+        sdk.costCaseStudies()
+      ]);
+      setReconciliationList(reports || []);
+      setCaseStudies(studies || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function runReconcile() {
+    try {
+      const rows = JSON.parse(focusRows || '[]');
+      const report = await sdk.reconcileFocus({
+        rows,
+        source: {
+          name: 'gui-supplied-focus',
+          period_start: focusPeriodStart,
+          period_end: focusPeriodEnd
+        },
+        cost_basis: 'billed',
+        threshold_pct: 10
+      });
+      setReconciliationResult(report);
+      const gate = report.gate as Record<string, unknown> | undefined;
+      notify(gate?.passed ? 'FOCUS reconciliation passed' : 'FOCUS reconciliation found variance');
+      await loadCostProof();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function acceptRightsizing(recommendationId: string) {
+    try {
+      const result = await sdk.acceptRightsizing({
+        recommendation_id: recommendationId,
+        idempotency_key: `${tenant}:rightsizing:${recommendationId}`
+      });
+      notify('Acceptance plan created; approval and guarded apply are still required');
+      setReconciliationResult(result);
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function planPreview() {
+    try {
+      const resources = JSON.parse(previewResources || '[]');
+      const result = await sdk.planPreview({
+        name: `preview-${Date.now()}`,
+        resources,
+        idempotency_key: `${tenant}:preview:${resources.length}:${previewResources.length}`,
+        max_monthly_usd: Number(previewBudget),
+        ttl_seconds: 600
+      });
+      setPreviewResult(result);
+      notify('Preview plan created with guardrails; no provider action was taken');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function verifyPreview() {
+    try {
+      const proofId = previewResult?.proof?.id;
+      if (!proofId) throw new Error('Create a preview plan first');
+      const states = JSON.parse(previewStates || '{}');
+      setPreviewResult(await sdk.verifyPreview({ proof_id: proofId, observed_states: states }));
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function publishCaseStudy(reconciliationId: string) {
+    try {
+      const assumptions = JSON.parse(caseAssumptions || '[]');
+      await sdk.publishCaseStudy({ reconciliation_id: reconciliationId, assumptions });
+      notify('Case study generated from the selected real export');
+      await loadCostProof();
     } catch (e: any) { notify(e.message, true); }
   }
 
@@ -909,7 +996,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.31.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.32.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1045,7 +1132,7 @@ function App() {
             <h3>Rightsizing opportunities</h3>
             {!rightsizing.length && <p className="empty">No savings recommendations for this tenant.</p>}
             <table className="data-table">
-              <thead><tr><th>Rule</th><th>Resource</th><th>Current</th><th>Projected</th><th>Savings/mo</th><th>Proposed</th></tr></thead>
+              <thead><tr><th>Rule</th><th>Resource</th><th>Current</th><th>Projected</th><th>Savings/mo</th><th>Proposed</th><th>Accept</th></tr></thead>
               <tbody>
                 {rightsizing.map((item) => (
                   <tr key={item.id}>
@@ -1053,10 +1140,71 @@ function App() {
                     <td>{item.resource_name}</td><td>${item.current_monthly_usd}</td>
                     <td>${item.projected_monthly_usd}</td><td>${item.savings_usd}</td>
                     <td className="details">{item.proposed_action?.action || '—'}</td>
+                    <td>
+                      {can('job:create') && item.provider?.toLowerCase() === 'aws' && (
+                        <button onClick={() => acceptRightsizing(item.id)}>Accept</button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+
+            <h3>Cost proof</h3>
+            <p className="hint">Numbers come only from FOCUS rows you supply. Nothing here invents savings or contacts a cloud API. Acceptance creates a change plan only; approval and guarded apply remain separate.</p>
+            <div className="actions">
+              <button onClick={loadCostProof}><RefreshCw size={15} /> Load proof data</button>
+              <button onClick={runReconcile} disabled={!focusRows || focusRows === '[]'}>Reconcile FOCUS rows</button>
+            </div>
+            <textarea className="sql-input" value={focusRows} onChange={(e) => setFocusRows(e.target.value)} rows={4} spellCheck={false} aria-label="FOCUS rows JSON" placeholder="Paste real FOCUS rows as JSON, e.g. [{&quot;BillingDate&quot;:&quot;...&quot;,&quot;ResourceId&quot;:&quot;...&quot;,&quot;BilledCost&quot;:&quot;...&quot;}]" />
+            <div className="enqueue-row">
+              <label>Period start <input type="date" value={focusPeriodStart} onChange={(e) => setFocusPeriodStart(e.target.value)} /></label>
+              <label>Period end <input type="date" value={focusPeriodEnd} onChange={(e) => setFocusPeriodEnd(e.target.value)} /></label>
+            </div>
+            {reconciliationResult && (
+              <pre className="details">{JSON.stringify({
+                id: reconciliationResult.id,
+                gate: reconciliationResult.gate,
+                totals: reconciliationResult.totals,
+                evidence: reconciliationResult.evidence,
+                plan: reconciliationResult.plan
+              }, null, 2)}</pre>
+            )}
+            {reconciliationList.length > 0 && (
+              <table className="data-table">
+                <thead><tr><th>Report</th><th>Actual</th><th>Expected</th><th>Variance</th><th>Case study</th></tr></thead>
+                <tbody>
+                  {reconciliationList.map((report) => (
+                    <tr key={report.id}>
+                      <td>{report.id.slice(0, 12)}</td>
+                      <td>${report.totals?.actual_usd}</td>
+                      <td>${report.totals?.expected_usd}</td>
+                      <td>{report.totals?.variance_pct}%</td>
+                      <td>
+                        {can('job:create') && (
+                          <button onClick={() => publishCaseStudy(report.id)}>Publish</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {caseStudies.length > 0 && (
+              <pre className="details">{JSON.stringify(caseStudies, null, 2)}</pre>
+            )}
+            <textarea className="sql-input" value={caseAssumptions} onChange={(e) => setCaseAssumptions(e.target.value)} rows={2} spellCheck={false} aria-label="Case study assumptions JSON" />
+
+            <h3>Preview delivery proof</h3>
+            <p className="hint">Preview plans allow only guarded Phase 13 actions. Teardown means stopped or absent resources; delete is not supported. Delivery must complete within 600 seconds.</p>
+            <textarea className="sql-input" value={previewResources} onChange={(e) => setPreviewResources(e.target.value)} rows={3} spellCheck={false} aria-label="Preview resources JSON" />
+            <div className="enqueue-row">
+              <label>Max monthly USD <input type="number" value={previewBudget} onChange={(e) => setPreviewBudget(e.target.value)} min="1" /></label>
+              {can('job:create') && <button onClick={planPreview}>Plan preview</button>}
+            </div>
+            {previewResult && <pre className="details">{JSON.stringify(previewResult, null, 2)}</pre>}
+            <textarea className="sql-input" value={previewStates} onChange={(e) => setPreviewStates(e.target.value)} rows={2} spellCheck={false} aria-label="Observed resource states JSON" />
+            {can('job:create') && <button onClick={verifyPreview} disabled={!previewResult?.proof?.id}>Verify teardown</button>}
 
             <h3>CI / plan estimate</h3>
             <p className="hint">Paste an Infracost breakdown or a PeaCloud resource list. Estimates never apply a plan.</p>
@@ -1924,7 +2072,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.31.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.32.0</b></p>
           </section>
         )}
       </main>

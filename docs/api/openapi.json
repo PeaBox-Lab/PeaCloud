@@ -3,7 +3,7 @@
   "info": {
     "title": "PeaCloud",
     "description": "PeaCloud control-plane API. Authenticate with a Bearer JWT in production, or explicit X-Role/X-Tenant headers in developer preview.",
-    "version": "0.31.0"
+    "version": "0.32.0"
   },
   "paths": {
     "/api/health": {
@@ -1441,6 +1441,218 @@
       "post": {
         "summary": "Provider Apply Records Clear",
         "operationId": "provider_apply_records_clear_api_provider_apply_records_clear_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cost-proof/reconcile": {
+      "post": {
+        "summary": "Cost Proof Reconcile",
+        "operationId": "cost_proof_reconcile_api_cost_proof_reconcile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CostReconcileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cost-proof/reconciliations": {
+      "get": {
+        "summary": "Cost Proof Reconciliations",
+        "operationId": "cost_proof_reconciliations_api_cost_proof_reconciliations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cost-proof/rightsizing/accept": {
+      "post": {
+        "summary": "Cost Proof Rightsizing Accept",
+        "operationId": "cost_proof_rightsizing_accept_api_cost_proof_rightsizing_accept_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RightsizingAcceptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cost-proof/preview/plan": {
+      "post": {
+        "summary": "Cost Proof Preview Plan",
+        "operationId": "cost_proof_preview_plan_api_cost_proof_preview_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cost-proof/preview/verify": {
+      "post": {
+        "summary": "Cost Proof Preview Verify",
+        "operationId": "cost_proof_preview_verify_api_cost_proof_preview_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cost-proof/case-study": {
+      "post": {
+        "summary": "Cost Proof Case Study",
+        "operationId": "cost_proof_case_study_api_cost_proof_case_study_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseStudyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cost-proof/case-studies": {
+      "get": {
+        "summary": "Cost Proof Case Studies",
+        "operationId": "cost_proof_case_studies_api_cost_proof_case_studies_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3652,6 +3864,38 @@
         ],
         "title": "BundleSignRequest"
       },
+      "CaseStudyRequest": {
+        "properties": {
+          "reconciliation_id": {
+            "type": "string",
+            "title": "Reconciliation Id"
+          },
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Assumptions",
+            "default": []
+          },
+          "verified_savings_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Savings Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reconciliation_id"
+        ],
+        "title": "CaseStudyRequest"
+      },
       "CatalogRequest": {
         "properties": {
           "template_name": {
@@ -3758,6 +4002,49 @@
         },
         "type": "object",
         "title": "CostEstimateRequest"
+      },
+      "CostReconcileRequest": {
+        "properties": {
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows",
+            "default": []
+          },
+          "source": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Source",
+            "default": {}
+          },
+          "cost_basis": {
+            "type": "string",
+            "title": "Cost Basis",
+            "default": "billed"
+          },
+          "threshold_pct": {
+            "type": "number",
+            "title": "Threshold Pct",
+            "default": 10.0
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          }
+        },
+        "type": "object",
+        "title": "CostReconcileRequest"
       },
       "DiscoverySourceRequest": {
         "properties": {
@@ -3941,6 +4228,62 @@
         ],
         "title": "McpCallRequest"
       },
+      "PreviewPlanRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "resources": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Resources",
+            "default": []
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          },
+          "max_monthly_usd": {
+            "type": "number",
+            "title": "Max Monthly Usd"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "title": "Ttl Seconds",
+            "default": 600
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "idempotency_key",
+          "max_monthly_usd"
+        ],
+        "title": "PreviewPlanRequest"
+      },
+      "PreviewVerifyRequest": {
+        "properties": {
+          "proof_id": {
+            "type": "string",
+            "title": "Proof Id"
+          },
+          "observed_states": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Observed States",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "required": [
+          "proof_id"
+        ],
+        "title": "PreviewVerifyRequest"
+      },
       "QueryRequest": {
         "properties": {
           "sql": {
@@ -3958,6 +4301,24 @@
           "sql"
         ],
         "title": "QueryRequest"
+      },
+      "RightsizingAcceptRequest": {
+        "properties": {
+          "recommendation_id": {
+            "type": "string",
+            "title": "Recommendation Id"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recommendation_id",
+          "idempotency_key"
+        ],
+        "title": "RightsizingAcceptRequest"
       },
       "RunbookProposeRequest": {
         "properties": {

@@ -610,3 +610,73 @@ class PeaCloudClient:
 
     def clear_provider_apply_records(self) -> Dict[str, Any]:
         return self._request('POST', 'provider-apply/records/clear', json_body={})
+
+    def reconcile_focus(
+        self,
+        rows: List[Dict[str, Any]],
+        source: Optional[Dict[str, Any]] = None,
+        cost_basis: str = 'billed',
+        threshold_pct: float = 10.0,
+        expected: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            'rows': rows,
+            'source': source or {},
+            'cost_basis': cost_basis,
+            'threshold_pct': threshold_pct,
+        }
+        if expected is not None:
+            body['expected'] = expected
+        return self._request('POST', 'cost-proof/reconcile', json_body=body)
+
+    def reconciliations(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'cost-proof/reconciliations')
+
+    def accept_rightsizing(
+        self, recommendation_id: str, idempotency_key: str
+    ) -> Dict[str, Any]:
+        return self._request('POST', 'cost-proof/rightsizing/accept', json_body={
+            'recommendation_id': recommendation_id,
+            'idempotency_key': idempotency_key,
+        })
+
+    def plan_preview(
+        self,
+        name: str,
+        resources: List[Dict[str, Any]],
+        idempotency_key: str,
+        max_monthly_usd: float,
+        ttl_seconds: int = 600,
+    ) -> Dict[str, Any]:
+        return self._request('POST', 'cost-proof/preview/plan', json_body={
+            'name': name,
+            'resources': resources,
+            'idempotency_key': idempotency_key,
+            'max_monthly_usd': max_monthly_usd,
+            'ttl_seconds': ttl_seconds,
+        })
+
+    def verify_preview(
+        self, proof_id: str, observed_states: Dict[str, str]
+    ) -> Dict[str, Any]:
+        return self._request('POST', 'cost-proof/preview/verify', json_body={
+            'proof_id': proof_id,
+            'observed_states': observed_states,
+        })
+
+    def publish_case_study(
+        self,
+        reconciliation_id: str,
+        assumptions: List[str],
+        verified_savings_usd: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            'reconciliation_id': reconciliation_id,
+            'assumptions': assumptions,
+        }
+        if verified_savings_usd is not None:
+            body['verified_savings_usd'] = verified_savings_usd
+        return self._request('POST', 'cost-proof/case-study', json_body=body)
+
+    def case_studies(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'cost-proof/case-studies')

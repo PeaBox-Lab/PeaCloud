@@ -4,6 +4,8 @@ Uses only the standard library plus ``httpx`` (via :mod:`pea.sdk`).
 """
 
 import argparse
+import csv
+import io
 import json
 import os
 import sys
@@ -43,6 +45,10 @@ EPILOG = """examples:
   pea --role operator --tenant demo bundle-evaluate baseline-v1
   pea --role admin --tenant demo bundle-attest baseline-v1
   pea --role operator --tenant demo evidence-pack
+  pea --role operator --tenant demo cost-reconcile --file focus.csv --period-start 2026-01-01 --period-end 2026-01-31 --max-variance 10
+  pea --role operator --tenant demo cost-reconciliations
+  pea --role operator --tenant demo rightsizing-accept t1:stop_idle:i-1 --idempotency-key idem-1
+  pea --role operator --tenant demo case-studies
   pea --role admin --tenant demo schedule-create drift_check --interval 3600
   pea --role operator --tenant demo scheduler-status
   pea --role operator --tenant demo alerts
@@ -349,6 +355,37 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser('provider-records', help='List redacted provider apply records')
     sub.add_parser('provider-records-clear', help='Clear local provider apply records and idempotency keys')
 
+    reconcile_cmd = sub.add_parser('cost-reconcile', help='Reconcile a local FOCUS export and gate on variance')
+    reconcile_cmd.add_argument('--file', required=True, help='Path to a local FOCUS CSV/JSON export')
+    reconcile_cmd.add_argument('--format', choices=('auto', 'csv', 'json'), default='auto')
+    reconcile_cmd.add_argument('--source-name', default='')
+    reconcile_cmd.add_argument('--period-start', default='')
+    reconcile_cmd.add_argument('--period-end', default='')
+    reconcile_cmd.add_argument('--cost-basis', choices=('billed', 'effective'), default='billed')
+    reconcile_cmd.add_argument('--max-variance', type=float, default=10.0)
+    sub.add_parser('cost-reconciliations', help='List stored FOCUS reconciliation reports')
+
+    accept_cmd = sub.add_parser('rightsizing-accept', help='Create a guarded rightsizing acceptance plan')
+    accept_cmd.add_argument('recommendation_id')
+    accept_cmd.add_argument('--idempotency-key', required=True)
+
+    preview_cmd = sub.add_parser('preview-plan', help='Create a guarded preview environment plan')
+    preview_cmd.add_argument('name')
+    preview_cmd.add_argument('--resources', required=True, help='JSON list of guarded preview resources')
+    preview_cmd.add_argument('--idempotency-key', required=True)
+    preview_cmd.add_argument('--max-monthly-usd', type=float, required=True)
+    preview_cmd.add_argument('--ttl', type=int, default=600)
+
+    verify_cmd = sub.add_parser('preview-verify', help='Verify preview delivery time and teardown')
+    verify_cmd.add_argument('proof_id')
+    verify_cmd.add_argument('--states', required=True, help='JSON map of resource id to observed state')
+
+    study_cmd = sub.add_parser('case-study-publish', help='Publish a reproducible case study from a reconciliation')
+    study_cmd.add_argument('reconciliation_id')
+    study_cmd.add_argument('--assumptions', required=True, help='JSON list of assumptions')
+    study_cmd.add_argument('--savings', type=float, default=None)
+    sub.add_parser('case-studies', help='List published case studies')
+
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
 
@@ -399,6 +436,23 @@ def _emit(data: Any, as_json: bool, headers: Optional[Sequence[str]] = None) -> 
             print('(none)')
     else:
         print(_stringify(data))
+
+
+def _load_focus_file(path: str, fmt: str) -> tuple[list[dict], dict]:
+    """Read an operator-supplied FOCUS export from the local filesystem."""
+
+    with open(path, 'r', encoding='utf-8-sig', newline='') as handle:
+        text = handle.read()
+    stripped = text.lstrip()
+    use_json = fmt == 'json' or (fmt == 'auto' and stripped[:1] in {'[', '{'})
+    if use_json:
+        parsed = json.loads(text)
+        rows = parsed.get('rows') if isinstance(parsed, dict) else parsed
+        if not isinstance(rows, list):
+            raise ValueError('FOCUS JSON must be a list or an object with a rows list')
+    else:
+        rows = list(csv.DictReader(io.StringIO(text)))
+    return rows, {'name': os.path.basename(path), 'path': path}
 
 
 def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
@@ -711,6 +765,43 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.provider_apply_records()
     if command == 'provider-records-clear':
         return client.clear_provider_apply_records()
+    if command == 'cost-reconcile':
+        rows, source = _load_focus_file(args.file, args.format)
+        if args.source_name:
+            source['name'] = args.source_name
+        if args.period_start:
+            source['period_start'] = args.period_start
+        if args.period_end:
+            source['period_end'] = args.period_end
+        return client.reconcile_focus(
+            rows, source, args.cost_basis, args.max_variance,
+        )
+    if command == 'cost-reconciliations':
+        return client.reconciliations()
+    if command == 'rightsizing-accept':
+        return client.accept_rightsizing(args.recommendation_id, args.idempotency_key)
+    if command == 'preview-plan':
+        resources = json.loads(args.resources)
+        if not isinstance(resources, list):
+            raise ValueError('--resources must be a JSON list')
+        return client.plan_preview(
+            args.name, resources, args.idempotency_key,
+            args.max_monthly_usd, args.ttl,
+        )
+    if command == 'preview-verify':
+        states = json.loads(args.states)
+        if not isinstance(states, dict):
+            raise ValueError('--states must be a JSON object')
+        return client.verify_preview(args.proof_id, states)
+    if command == 'case-study-publish':
+        assumptions = json.loads(args.assumptions)
+        if not isinstance(assumptions, list):
+            raise ValueError('--assumptions must be a JSON list')
+        return client.publish_case_study(
+            args.reconciliation_id, assumptions, args.savings,
+        )
+    if command == 'case-studies':
+        return client.case_studies()
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -820,6 +911,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'engines': ['name', 'kind', 'endpoint', 'enabled'],
         'bundle-trust': ['bundle', 'tier', 'signed', 'attested'],
         'provider-plan': ['name', 'provider', 'origin', 'apply_allowed'],
+        'cost-reconciliations': ['id', 'created_at', 'actual_usd', 'expected_usd', 'variance_pct'],
+        'case-studies': ['id', 'reconciliation_id', 'savings_claim_status', 'created_at'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],
@@ -831,6 +924,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"\n({data.get('row_count', 0)} rows)")
     else:
         _emit(data, args.as_json, headers)
+    if (
+        args.command == 'cost-reconcile'
+        and isinstance(data, dict)
+        and not (data.get('gate') or {}).get('passed', False)
+    ):
+        reasons = ', '.join((data.get('gate') or {}).get('reasons', [])) or 'unknown variance'
+        print(f'pea: cost gate failed: {reasons}', file=sys.stderr)
+        return 2
     return 0
 
 
