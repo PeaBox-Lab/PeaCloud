@@ -33,6 +33,11 @@ EPILOG = """examples:
   pea --role operator --tenant demo apply-adapters
   pea --role operator --tenant demo apply-plan rotate-tags --steps '[{"id":"s1","kind":"tag_resource","target":"vm-1","payload":{"owner":"api"}}]'
   pea --role admin --tenant demo audit-chain-verify
+  pea --role operator --tenant demo snapshot-create --name before
+  pea --role operator --tenant demo diff-latest
+  pea --role operator --tenant demo ownership
+  pea --role operator --tenant demo view-save aws --filters '{"provider":"AWS"}'
+  pea --role operator --tenant demo view-run aws
   pea --role operator --tenant demo enqueue diagnostic --priority high
   pea --token "$PEACLOUD_TOKEN" enqueue inventory-refresh --metadata '{"region":"ap-south-1"}'
   pea --role admin --tenant demo run-one
@@ -197,6 +202,28 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser('apply-adapters', help='List apply adapters')
     sub.add_parser('audit-chain', help='Show the hash-chained audit log')
     sub.add_parser('audit-chain-verify', help='Verify the audit hash chain')
+
+    snapshot_create_cmd = sub.add_parser('snapshot-create', help='Create an inventory snapshot')
+    snapshot_create_cmd.add_argument('--name', default='manual')
+    sub.add_parser('snapshots', help='List tenant snapshots')
+    sub.add_parser('snapshot-latest', help='Show the newest snapshot')
+    snapshot_cmd = sub.add_parser('snapshot', help='Show one snapshot')
+    snapshot_cmd.add_argument('id')
+    snapshot_diff_cmd = sub.add_parser('snapshot-diff', help='Diff two snapshots')
+    snapshot_diff_cmd.add_argument('--from', dest='from_id', default='')
+    snapshot_diff_cmd.add_argument('--to', dest='to_id', default='')
+    sub.add_parser('diff-latest', help='Diff the last two snapshots')
+    sub.add_parser('ownership', help='Show ownership map from resource tags')
+    sub.add_parser('ownership-costs', help='Correlate tenant costs with owners')
+    sub.add_parser('views', help='List saved read-only views')
+    view_save_cmd = sub.add_parser('view-save', help='Save a read-only inventory view')
+    view_save_cmd.add_argument('name')
+    view_save_cmd.add_argument('--filters', required=True, help='JSON object of allowlisted filters')
+    view_save_cmd.add_argument('--description', default='')
+    view_run_cmd = sub.add_parser('view-run', help='Run a saved view')
+    view_run_cmd.add_argument('name')
+    view_delete_cmd = sub.add_parser('view-delete', help='Delete a saved view')
+    view_delete_cmd.add_argument('name')
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -393,6 +420,33 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.audit_chain()
     if command == 'audit-chain-verify':
         return client.verify_audit_chain()
+    if command == 'snapshot-create':
+        return client.create_snapshot(args.name)
+    if command == 'snapshots':
+        return client.snapshots()
+    if command == 'snapshot-latest':
+        return client.latest_snapshot()
+    if command == 'snapshot':
+        return client.snapshot(args.id)
+    if command == 'snapshot-diff':
+        return client.diff_snapshots(args.from_id, args.to_id)
+    if command == 'diff-latest':
+        return client.diff_latest()
+    if command == 'ownership':
+        return client.ownership_map()
+    if command == 'ownership-costs':
+        return client.ownership_costs()
+    if command == 'views':
+        return client.views()
+    if command == 'view-save':
+        filters = json.loads(args.filters)
+        if not isinstance(filters, dict):
+            raise ValueError('--filters must be a JSON object')
+        return client.save_view(args.name, filters, description=args.description)
+    if command == 'view-run':
+        return client.run_view(args.name)
+    if command == 'view-delete':
+        return client.delete_view(args.name)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -485,6 +539,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'modes': ['name', 'description', 'deployment_ready'],
         'apply-plans': ['id', 'name', 'tenant', 'status'],
         'apply-adapters': ['name', 'mutating', 'description'],
+        'snapshots': ['id', 'name', 'tenant', 'created_at', 'resource_count'],
+        'views': ['name', 'tenant', 'description'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

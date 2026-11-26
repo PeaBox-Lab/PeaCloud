@@ -22,8 +22,10 @@ from app import estimates
 from app import integrations
 from app import marketplace
 from app import mcp
+from app import ownership
 from app import rightsizing
 from app import runbooks
+from app import snapshots
 from app import sbom
 from app import workflows
 from app.auth import Principal, require_permission
@@ -43,7 +45,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.24.0'
+VERSION = '0.25.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -325,6 +327,21 @@ class ApplyConfirmRequest(BaseModel):
 
 class ApplyExecuteRequest(BaseModel):
     adapter: str = 'dry-run'
+
+
+class SnapshotRequest(BaseModel):
+    name: str = 'manual'
+
+
+class SnapshotDiffRequest(BaseModel):
+    from_id: str = ''
+    to_id: str = ''
+
+
+class ViewSaveRequest(BaseModel):
+    name: str
+    filters: dict = {}
+    description: str = ''
 
 
 @app.get('/api/resources')
@@ -851,6 +868,113 @@ def apply_plan_execute(plan_id: str, body: ApplyExecuteRequest, request: Request
 @app.get('/api/apply/adapters')
 def apply_adapters(principal: Principal = Depends(require_permission('job:read'))):
     return apply_module.adapter_registry.list_adapters()
+
+
+def _not_found_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return 'not found' in message or 'unknown' in message or 'no such' in message
+
+
+@app.post('/api/snapshots')
+def snapshot_create(body: SnapshotRequest, request: Request,
+                    principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        snapshot = snapshots.create_snapshot(principal.tenant, name=body.name)
+    except snapshots.SnapshotError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(
+        principal, 'snapshot_created', snapshot.id,
+        {'name': snapshot.name, 'resource_count': len(snapshot.resources)}, request,
+    )
+    return snapshot.to_dict()
+
+
+@app.get('/api/snapshots')
+def snapshot_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return snapshots.list_snapshots(principal.tenant)
+
+
+@app.get('/api/snapshots/latest')
+def snapshot_latest(principal: Principal = Depends(require_permission('resources:read'))):
+    snapshot = snapshots.latest(principal.tenant)
+    if snapshot is None:
+        raise HTTPException(404, 'no snapshots for this tenant')
+    return snapshot.to_dict()
+
+
+@app.get('/api/snapshots/diff-latest')
+def snapshot_diff_latest(principal: Principal = Depends(require_permission('resources:read'))):
+    return snapshots.diff_latest(principal.tenant)
+
+
+@app.post('/api/snapshots/diff')
+def snapshot_diff(body: SnapshotDiffRequest,
+                  principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return snapshots.diff_snapshots(
+            principal.tenant,
+            from_id=body.from_id or None,
+            to_id=body.to_id or None,
+        )
+    except snapshots.SnapshotError as exc:
+        raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
+
+
+@app.get('/api/snapshots/{snapshot_id}')
+def snapshot_get(snapshot_id: str,
+                 principal: Principal = Depends(require_permission('resources:read'))):
+    snapshot = snapshots.get_snapshot(snapshot_id, principal.tenant)
+    if snapshot is None:
+        raise HTTPException(404, 'snapshot not found')
+    return snapshot.to_dict()
+
+
+@app.get('/api/ownership')
+def ownership_get(principal: Principal = Depends(require_permission('resources:read'))):
+    return ownership.ownership_map(principal.tenant)
+
+
+@app.get('/api/ownership/costs')
+def ownership_costs(principal: Principal = Depends(require_permission('resources:read'))):
+    return ownership.cost_by_owner(principal.tenant)
+
+
+@app.get('/api/views')
+def view_list(principal: Principal = Depends(require_permission('resources:read'))):
+    return ownership.list_views(principal.tenant)
+
+
+@app.post('/api/views')
+def view_save(body: ViewSaveRequest, request: Request,
+              principal: Principal = Depends(require_permission('job:create'))):
+    try:
+        view = ownership.save_view(
+            principal.tenant, body.name, body.filters, body.description
+        )
+    except ownership.OwnershipError as exc:
+        raise HTTPException(400, str(exc))
+    _chained_audit(
+        principal, 'view_saved', body.name,
+        {'filters': sorted(body.filters.keys())}, request,
+    )
+    return view
+
+
+@app.get('/api/views/{name}/run')
+def view_run(name: str, principal: Principal = Depends(require_permission('resources:read'))):
+    try:
+        return ownership.run_view(principal.tenant, name)
+    except ownership.OwnershipError as exc:
+        raise HTTPException(404 if _not_found_error(exc) else 400, str(exc))
+
+
+@app.delete('/api/views/{name}')
+def view_delete(name: str, request: Request,
+                principal: Principal = Depends(require_permission('job:create'))):
+    if not ownership.delete_view(principal.tenant, name):
+        raise HTTPException(404, 'view not found')
+    _chained_audit(principal, 'view_deleted', name, {}, request)
+    return {'deleted': name, 'tenant': principal.tenant}
 
 
 @app.get('/api/handlers')

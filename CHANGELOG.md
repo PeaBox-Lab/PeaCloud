@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.25.0 — Phase 7 core preview: snapshots, drift, ownership and saved views
+
+- Added `app/snapshots.py`: tenant-scoped immutable snapshots of the current inventory, with normalized/sorted resources and deterministic added/removed/changed diffs (field-level changes and `high`/`medium`/`low` severity plus counts). Snapshots use the existing read-only inventory only; no provider calls beyond inventory reads.
+- Added `app/ownership.py`: ownership derived from case-insensitive `owner`, `team`, `cost_center` and `environment` tags (missing values become `unassigned`), grouped counts/providers/environments, optional tenant cost correlation and saved views with an allowlisted filter set (`provider`, `type`, `region`, `state`, `owner`, `source`). Views run as read-only inventory filters.
+- Added 12 API endpoints (`POST`/`GET /api/snapshots`, `GET /api/snapshots/latest`, `GET /api/snapshots/{snapshot_id}`, `POST /api/snapshots/diff`, `GET /api/snapshots/diff-latest`, `GET /api/ownership`, `GET /api/ownership/costs`, `GET`/`POST /api/views`, `GET /api/views/{name}/run`, `DELETE /api/views/{name}`), matching SDK methods (`create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view`, `delete_view`) and CLI commands (`snapshots`, `snapshot-create`, `snapshot-latest`, `snapshot`, `snapshot-diff`, `diff-latest`, `ownership`, `ownership-costs`, `views`, `view-save`, `view-run`, `view-delete`). App version is now 0.25.0.
+- Added `PEACLOUD_SNAPSHOT_FILE` (optional durable JSON path; unset means in-memory snapshots) to `.env.example`. Snapshot creation and diffs remain explicit; no polling or continuous automatic drift monitoring is performed.
+- Added a frontend Drift page for snapshots, diffs, ownership and views.
+- Refreshed README, API reference, technical guide, security model, deployment guide and roadmap for Phase 7; no production readiness, real provider writes, hosted BYOC, signed releases, SOC2, design partners or real LLM/RAG is claimed.
+- Verification: 662 backend tests passed (1 pre-existing Starlette/httpx warning); frontend typecheck and production build passed; OpenAPI v0.25.0 regenerated; Compose config validated; SBOM regenerated. Automatic drift detection, external policy bundles, real provider adapters, SSO/SAML/SCIM, HA, signed releases, SOC2 controls and production design partners remain future work.
+
 ## v0.24.0 — Phase 6 core preview: guarded apply and hash-chained audit
 
 - Added `app/apply.py`: tenant-scoped change plans with SHA-256 fingerprints and allowlisted step kinds (`tag_resource` low; `set_property`/`start`/`stop` medium; `resize`/`scale` high; `delete` critical). High/critical steps require `admin`; execution requires explicit `confirm=true`. Approval reuses the `app/mcp.py` HMAC token machinery (`PEACLOUD_APPROVAL_SECRET`), bound to tool `apply_plan`, exact plan id + fingerprint, tenant, subject and expiry. Failed steps roll back previously applied steps in reverse order; events are emitted via `log_event`.

@@ -3,7 +3,7 @@
   "info": {
     "title": "PeaCloud",
     "description": "PeaCloud control-plane API. Authenticate with a Bearer JWT in production, or explicit X-Role/X-Tenant headers in developer preview.",
-    "version": "0.24.0"
+    "version": "0.25.0"
   },
   "paths": {
     "/api/health": {
@@ -1373,6 +1373,317 @@
         }
       }
     },
+    "/api/snapshots": {
+      "get": {
+        "summary": "Snapshot List",
+        "operationId": "snapshot_list_api_snapshots_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Snapshot Create",
+        "operationId": "snapshot_create_api_snapshots_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/snapshots/latest": {
+      "get": {
+        "summary": "Snapshot Latest",
+        "operationId": "snapshot_latest_api_snapshots_latest_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/snapshots/diff-latest": {
+      "get": {
+        "summary": "Snapshot Diff Latest",
+        "operationId": "snapshot_diff_latest_api_snapshots_diff_latest_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/snapshots/diff": {
+      "post": {
+        "summary": "Snapshot Diff",
+        "operationId": "snapshot_diff_api_snapshots_diff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotDiffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/snapshots/{snapshot_id}": {
+      "get": {
+        "summary": "Snapshot Get",
+        "operationId": "snapshot_get_api_snapshots__snapshot_id__get",
+        "parameters": [
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Snapshot Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ownership": {
+      "get": {
+        "summary": "Ownership Get",
+        "operationId": "ownership_get_api_ownership_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ownership/costs": {
+      "get": {
+        "summary": "Ownership Costs",
+        "operationId": "ownership_costs_api_ownership_costs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/views": {
+      "get": {
+        "summary": "View List",
+        "operationId": "view_list_api_views_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "View Save",
+        "operationId": "view_save_api_views_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewSaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/views/{name}/run": {
+      "get": {
+        "summary": "View Run",
+        "operationId": "view_run_api_views__name__run_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/views/{name}": {
+      "delete": {
+        "summary": "View Delete",
+        "operationId": "view_delete_api_views__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/handlers": {
       "get": {
         "summary": "Handlers",
@@ -1982,6 +2293,33 @@
         "type": "object",
         "title": "RunbookProposeRequest"
       },
+      "SnapshotDiffRequest": {
+        "properties": {
+          "from_id": {
+            "type": "string",
+            "title": "From Id",
+            "default": ""
+          },
+          "to_id": {
+            "type": "string",
+            "title": "To Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "SnapshotDiffRequest"
+      },
+      "SnapshotRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": "manual"
+          }
+        },
+        "type": "object",
+        "title": "SnapshotRequest"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -2021,6 +2359,30 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ViewSaveRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "filters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Filters",
+            "default": {}
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ViewSaveRequest"
       },
       "WorkflowCreateRequest": {
         "properties": {

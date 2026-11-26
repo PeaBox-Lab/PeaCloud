@@ -4,7 +4,7 @@ import {
   Cloud, LayoutDashboard, Server, Workflow, Play, RefreshCw, XCircle,
   ShieldCheck, Settings, Activity, RotateCcw, KeyRound, LogOut,
   ShieldAlert, Database, TerminalSquare, Wallet, TrendingUp, Sparkles,
-  Boxes, Download, Bot
+  Boxes, Download, Bot, Layers, Users, GitCompareArrows
 } from 'lucide-react';
 import './style.css';
 
@@ -70,6 +70,7 @@ const NAV = [
   ['Self-service', Boxes, 'resources:read'],
   ['Agent', Bot, 'resources:read'],
   ['Apply', ShieldCheck, 'job:create'],
+  ['Drift', Layers, 'resources:read'],
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
@@ -140,6 +141,16 @@ function App() {
   const [applyToken, setApplyToken] = useState('');
   const [applyResult, setApplyResult] = useState<any>(null);
   const [chainStatus, setChainStatus] = useState<any>(null);
+  const [snapshotList, setSnapshotList] = useState<any[]>([]);
+  const [snapshotName, setSnapshotName] = useState('manual');
+  const [snapshotDetail, setSnapshotDetail] = useState<any>(null);
+  const [driftResult, setDriftResult] = useState<any>(null);
+  const [ownership, setOwnership] = useState<any>(null);
+  const [ownershipCosts, setOwnershipCosts] = useState<any>(null);
+  const [viewList, setViewList] = useState<any[]>([]);
+  const [viewName, setViewName] = useState('aws');
+  const [viewFilters, setViewFilters] = useState('{"provider":"AWS"}');
+  const [viewResult, setViewResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -504,6 +515,80 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadDrift() {
+    try {
+      const [snapshots, views] = await Promise.all([
+        api('/api/snapshots'),
+        api('/api/views')
+      ]);
+      setSnapshotList(snapshots || []);
+      setViewList(views || []);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function createSnapshot() {
+    try {
+      const snapshot = await api('/api/snapshots', {
+        method: 'POST',
+        body: JSON.stringify({ name: snapshotName })
+      });
+      setSnapshotDetail(snapshot);
+      notify(`Snapshot ${snapshot.id} created (local, point-in-time)`);
+      await loadDrift();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function showSnapshot(id: string) {
+    try { setSnapshotDetail(await api(`/api/snapshots/${encodeURIComponent(id)}`)); }
+    catch (e: any) { notify(e.message, true); }
+  }
+
+  async function diffSnapshots() {
+    try {
+      setDriftResult(await api('/api/snapshots/diff-latest'));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadOwnership() {
+    try {
+      const [map, costs] = await Promise.all([
+        api('/api/ownership'),
+        api('/api/ownership/costs')
+      ]);
+      setOwnership(map);
+      setOwnershipCosts(costs);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function saveView() {
+    try {
+      const filters = JSON.parse(viewFilters || '{}');
+      const view = await api('/api/views', {
+        method: 'POST',
+        body: JSON.stringify({ name: viewName, filters })
+      });
+      setViewResult(view);
+      notify(`View ${viewName} saved`);
+      await loadDrift();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function runView(name: string) {
+    try { setViewResult(await api(`/api/views/${encodeURIComponent(name)}/run`)); }
+    catch (e: any) { notify(e.message, true); }
+  }
+
+  async function deleteView(name: string) {
+    try {
+      await api(`/api/views/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      notify(`View ${name} deleted`);
+      await loadDrift();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   useEffect(() => { loadCore(); if (can('metrics:read')) loadMetrics(); }, [role, tenant, token]);
 
   async function enqueue(kind: string, priority: string, metadata: string) {
@@ -536,7 +621,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.24.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.25.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -954,6 +1039,82 @@ function App() {
           </section>
         )}
 
+        {page === 'Drift' && (
+          <section>
+            <div className="title">
+              <h2>Drift and ownership</h2>
+              <button onClick={loadDrift}><RefreshCw size={15} /> Load</button>
+            </div>
+            <p className="hint">Snapshots are explicit local copies of this tenant’s inventory. Diffs and views are read-only; nothing is polled or written to a provider.</p>
+
+            <h3>Snapshots</h3>
+            <div className="enqueue-row">
+              <input value={snapshotName} onChange={(e) => setSnapshotName(e.target.value)} aria-label="Snapshot name" placeholder="Snapshot name" />
+              <button onClick={createSnapshot}><Layers size={15} /> Create snapshot</button>
+              <button onClick={diffSnapshots}><GitCompareArrows size={15} /> Diff latest</button>
+            </div>
+            <table className="data-table">
+              <thead><tr><th>ID</th><th>Name</th><th>Created</th><th>Resources</th><th></th></tr></thead>
+              <tbody>
+                {snapshotList.map((snapshot) => (
+                  <tr key={snapshot.id}>
+                    <td className="details">{snapshot.id}</td>
+                    <td>{snapshot.name}</td>
+                    <td>{snapshot.created_at ? new Date(snapshot.created_at * 1000).toLocaleString() : '—'}</td>
+                    <td>{snapshot.resource_count}</td>
+                    <td><button onClick={() => showSnapshot(snapshot.id)}>View</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {snapshotDetail && <pre className="details">{JSON.stringify(snapshotDetail, null, 2)}</pre>}
+            {driftResult && (
+              <div className="query-result">
+                <p className="hint">
+                  Added {driftResult.summary.added} · Removed {driftResult.summary.removed} · Changed {driftResult.summary.changed} · Field changes {driftResult.summary.total_changes}
+                </p>
+                <pre className="details">{JSON.stringify(driftResult, null, 2)}</pre>
+              </div>
+            )}
+
+            <h3>Ownership</h3>
+            <div className="actions"><button onClick={loadOwnership}><Users size={15} /> Load ownership</button></div>
+            {ownership && (
+              <div className="query-result">
+                <p className="hint">
+                  {ownership.summary.total_resources} resources · {ownership.summary.assigned} assigned · {ownership.summary.unassigned} unassigned · {ownership.summary.owner_count} owners
+                </p>
+                <pre className="details">{JSON.stringify(ownership.owners, null, 2)}</pre>
+              </div>
+            )}
+            {ownershipCosts && <pre className="details">{JSON.stringify(ownershipCosts, null, 2)}</pre>}
+
+            <h3>Saved views</h3>
+            <div className="enqueue-row">
+              <input value={viewName} onChange={(e) => setViewName(e.target.value)} aria-label="View name" placeholder="View name" />
+              <input value={viewFilters} onChange={(e) => setViewFilters(e.target.value)} aria-label="View filters JSON" placeholder='{"provider":"AWS"}' />
+              {can('job:create') && <button onClick={saveView}>Save view</button>}
+            </div>
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Description</th><th>Filters</th><th></th></tr></thead>
+              <tbody>
+                {viewList.map((view) => (
+                  <tr key={view.name}>
+                    <td>{view.name}</td>
+                    <td>{view.description || '—'}</td>
+                    <td className="details">{JSON.stringify(view.filters)}</td>
+                    <td className="actions">
+                      <button onClick={() => runView(view.name)}>Run</button>
+                      {can('job:create') && <button onClick={() => deleteView(view.name)}>Delete</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {viewResult && <pre className="details">{JSON.stringify(viewResult, null, 2)}</pre>}
+          </section>
+        )}
+
         {page === 'Apply' && (
           <section>
             <div className="title">
@@ -1146,7 +1307,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.24.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.25.0</b></p>
           </section>
         )}
       </main>

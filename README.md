@@ -1,8 +1,8 @@
-# PeaCloud v0.24.0 — Developer Preview
+# PeaCloud v0.25.0 — Developer Preview
 
-A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, a CLI and a Python SDK.
+A lightweight, self-hostable multi-cloud control plane: a FastAPI job/worker backend, a React GUI, per-tenant isolation, Prometheus metrics, an audit trail, a plugin registry, read-only multi-cloud inventory, policy findings, SQL queries, cost analytics, budgets, rightsizing, tenant-scoped workflow DAGs, a service catalog with quotas, CI/IaC generators, signed webhooks, governed agent/MCP-style tools, deterministic question answering, offline runbooks, plugin manifests, deployment mode templates, an SBOM generator, a guarded apply framework with a hash-chained audit export, tenant-scoped inventory snapshots with drift diffs, tag-derived ownership maps, saved read-only views, a CLI and a Python SDK.
 
-> **Status:** Phase 6 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. The hash-chained audit export is not a compliance certification.
+> **Status:** Phase 7 core preview — not production-ready. Local/private use only until you disable dev mode and configure JWT authentication. The AI surface is deterministic and offline: no LLM, no network access and no provider writes. All cloud providers are strictly read-only; costs are estimates until you ingest a real FOCUS export. Plans, workflows, agent proposals and apply plans run offline/dry-run by default. The default apply adapter is `dry-run` (no side effects); `local-log` records locally in memory and requires explicit `confirm=true` plus `PEACLOUD_ALLOW_APPLY=true`; `provider-stub` always refuses and makes no network calls. No network/provider SDK writes ship. Snapshots, diffs, ownership maps and saved views are explicit, local and read-only: snapshots are point-in-time copies of the current inventory, diffs never poll providers and views only filter inventory. There is no continuous automatic drift monitoring. The hash-chained audit export is not a compliance certification.
 
 ## Quick start (Docker)
 
@@ -36,7 +36,7 @@ For real costs, point `PEACLOUD_COST_FILE` at a FOCUS-style JSON array or JSONL 
 
 Self-service quotas come from `PEACLOUD_QUOTAS` (JSON array, e.g. `[{"tenant":"demo","max_environments":5,"max_monthly_usd":200}]`). `PEACLOUD_WEBHOOK_SECRET` is the shared secret used to verify GitHub HMAC-SHA256 and GitLab token webhooks; it must be set before the webhook endpoint will accept requests, and it is never logged. See `.env.example` for both.
 
-`PEACLOUD_APPROVAL_SECRET` signs MCP and apply approval tokens. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. The secret is never logged. `PEACLOUD_ALLOW_APPLY` (default `false`) gates mutating apply adapters and must be combined with explicit approval and `confirm=true`; leave it false until a real adapter exists. `PEACLOUD_AUDIT_CHAIN_FILE` optionally persists the hash-chained audit export to a path; when unset the chain is in-memory only. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`).
+`PEACLOUD_APPROVAL_SECRET` signs MCP and apply approval tokens. When empty, a random secret is generated per process; set a stable value in multi-worker deployments so issued tokens verify everywhere. The secret is never logged. `PEACLOUD_ALLOW_APPLY` (default `false`) gates mutating apply adapters and must be combined with explicit approval and `confirm=true`; leave it false until a real adapter exists. `PEACLOUD_AUDIT_CHAIN_FILE` optionally persists the hash-chained audit export to a path; when unset the chain is in-memory only. Generate a CycloneDX-like SBOM with `python scripts/generate_sbom.py --output sbom.json` (also available as `GET /api/sbom`). `PEACLOUD_SNAPSHOT_FILE` optionally persists snapshots to a durable JSON file; when unset, snapshots are in-memory only.
 
 ## Authentication
 
@@ -117,6 +117,22 @@ python -m pea --role auditor --tenant demo audit-chain
 python -m pea --role auditor --tenant demo audit-chain-verify
 ```
 
+```bash
+# drift, ownership and saved views (Phase 7 core preview)
+python -m pea --role operator --tenant demo snapshot-create --name baseline
+python -m pea --role operator --tenant demo snapshots
+python -m pea --role operator --tenant demo snapshot-latest
+python -m pea --role operator --tenant demo snapshot SNAPSHOT_ID
+python -m pea --role operator --tenant demo snapshot-diff --from FROM_ID --to TO_ID
+python -m pea --role operator --tenant demo diff-latest
+python -m pea --role operator --tenant demo ownership
+python -m pea --role operator --tenant demo ownership-costs
+python -m pea --role operator --tenant demo views
+python -m pea --role operator --tenant demo view-save prod-ownership --filters '{"provider":"aws","state":"running"}' --description "Running AWS resources"
+python -m pea --role operator --tenant demo view-run prod-ownership
+python -m pea --role operator --tenant demo view-delete prod-ownership
+```
+
 ```python
 from pea import PeaCloudClient
 
@@ -156,6 +172,15 @@ Broken plugins are reported and skipped; they never crash a worker.
 - **Normalized resources:** every provider maps to `id`, `name`, `provider`, `type`, `region`, `state`, `tenant`, `tags`, `extra`, `source`.
 - **Policy rules:** `untagged`, `publicly_accessible`, `idle`, `stale`, `unowned`, `unknown_state`. `POST /api/inventory/refresh` re-evaluates them; `GET /api/findings` lists tenant-scoped findings. Proposed actions **always require approval** — nothing is executed.
 - **SQL console:** `POST /api/query` accepts a single `SELECT`/`WITH` statement over the tenant's inventory. Writes, comments and multi-statement input are rejected. Helper functions `tag(id, key)` and `extra(id, path)` are available. The GUI has a Query page with example queries.
+
+## Drift and ownership
+
+Explicit, local and read-only — no provider polling or continuous automatic drift monitoring.
+
+- **Snapshots:** `POST /api/snapshots` captures an immutable, normalized and id-sorted copy of the current tenant inventory. `PEACLOUD_SNAPSHOT_FILE` persists snapshots as JSON; unset means in-memory only.
+- **Drift diffs:** `POST /api/snapshots/diff` (or `GET /api/snapshots/diff-latest`) reports added/removed/changed resources with field-level changes, counts and severity (`high` state; `medium` region/type/provider/tags; otherwise `low`). Diffs only compare local snapshots.
+- **Ownership:** `GET /api/ownership` groups resources by case-insensitive `owner`, `team`, `cost_center` and `environment` tags (`unassigned` when absent); `GET /api/ownership/costs` optionally correlates with existing tenant costs.
+- **Saved views:** allowlisted filters only (`provider`, `type`, `region`, `state`, `owner`, `source`). Saving/deleting views requires `job:create`; running a view is a read-only inventory filter (`resources:read`). The GUI has a Drift page for these surfaces.
 
 ## Cost-aware operations
 
@@ -258,12 +283,24 @@ Tenant-scoped plans and a durable hash-chained audit export; not a provider writ
 | GET | `/api/audit/chain` | `audit:read` |
 | POST | `/api/audit/chain/verify` | `audit:read` |
 | GET | `/api/audit/chain/export` | `audit:read` |
+| POST | `/api/snapshots` | `resources:read` |
+| GET | `/api/snapshots` | `resources:read` |
+| GET | `/api/snapshots/latest` | `resources:read` |
+| GET | `/api/snapshots/{snapshot_id}` | `resources:read` |
+| POST | `/api/snapshots/diff` | `resources:read` |
+| GET | `/api/snapshots/diff-latest` | `resources:read` |
+| GET | `/api/ownership` | `resources:read` |
+| GET | `/api/ownership/costs` | `resources:read` |
+| GET | `/api/views` | `resources:read` |
+| POST | `/api/views` | `job:create` |
+| GET | `/api/views/{name}/run` | `resources:read` |
+| DELETE | `/api/views/{name}` | `job:create` |
 
 Jobs support `priority` (`low`/`normal`/`high`), `metadata`, `max_attempts` (1–10), idempotency keys, retry backoff, cancellation, and a dead-letter queue.
 
 ## Roadmap
 
-The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit.
+The phased plan is in [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md): foundation → developer surface → real inventory → cost awareness → self-service → governed AI → guarded apply and durable audit → drift, ownership and saved views.
 
 ## License
 

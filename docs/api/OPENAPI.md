@@ -98,6 +98,18 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | GET | `/api/audit/chain` | `audit:read` | Tenant-scoped hash chain and events |
 | POST | `/api/audit/chain/verify` | `audit:read` | Verify chain integrity and detect tampering |
 | GET | `/api/audit/chain/export` | `audit:read` | Export the verified chain as JSON |
+| POST | `/api/snapshots` | `resources:read` | Create a tenant-scoped snapshot from `{name}` |
+| GET | `/api/snapshots` | `resources:read` | List tenant snapshots |
+| GET | `/api/snapshots/latest` | `resources:read` | Latest tenant snapshot |
+| GET | `/api/snapshots/{snapshot_id}` | `resources:read` | One tenant snapshot |
+| POST | `/api/snapshots/diff` | `resources:read` | Compare `{from_id, to_id}` snapshots |
+| GET | `/api/snapshots/diff-latest` | `resources:read` | Diff the latest two tenant snapshots |
+| GET | `/api/ownership` | `resources:read` | Ownership groups from normalized tags |
+| GET | `/api/ownership/costs` | `resources:read` | Ownership groups correlated with tenant costs |
+| GET | `/api/views` | `resources:read` | List saved tenant views |
+| POST | `/api/views` | `job:create` | Save a view from `{name, filters, description}` |
+| GET | `/api/views/{name}/run` | `resources:read` | Run a saved view as a read-only inventory filter |
+| DELETE | `/api/views/{name}` | `job:create` | Delete a saved view |
 
 ### Enqueue parameters
 
@@ -179,9 +191,19 @@ A tenant-scoped plan/approve/confirm/execute flow; no network or provider SDK ca
 3. **Execute:** `POST /api/apply/plans/{plan_id}/execute` takes `{"adapter":"dry-run"}`. `dry-run` is the default and has no side effects. `local-log` writes in-memory local records only and requires approval, `confirm=true` and `PEACLOUD_ALLOW_APPLY=true` (default `false`); otherwise it is refused. `provider-stub` always refuses and makes no network calls. If a step fails, already-applied steps are rolled back in reverse order; events are emitted through `log_event`.
 4. **Audit chain:** `GET /api/audit/chain` returns the tenant's SHA-256 hash chain; `POST /api/audit/chain/verify` checks links and detects tampering; `GET /api/audit/chain/export` returns a JSON export. The chain is optionally persisted to `PEACLOUD_AUDIT_CHAIN_FILE` (atomically written; in-memory when unset) and rejects secret-like fields. Verification is an integrity check, not a compliance certification.
 
+### Snapshots, drift, ownership and views (Phase 7 core preview)
+
+Everything here is explicit, local and read-only. No provider polling or continuous automatic drift monitoring exists.
+
+1. **Snapshots and diffs:** `POST /api/snapshots` takes `{"name":"..."}` and captures an immutable, normalized and id-sorted copy of the caller's current inventory. `GET /api/snapshots`, `GET /api/snapshots/latest` and `GET /api/snapshots/{snapshot_id}` read tenant snapshots. `POST /api/snapshots/diff` takes `{"from_id":"...","to_id":"..."}`; `GET /api/snapshots/diff-latest` diffs the two most recent snapshots. Diffs list added/removed/changed resources with field-level changes, counts and severity (`high` state; `medium` region/type/provider/tags; otherwise `low`). Snapshots read only the existing inventory; no provider SDK calls are added. `PEACLOUD_SNAPSHOT_FILE` optionally persists snapshots to a JSON file; unset means in-memory only.
+2. **Ownership:** `GET /api/ownership` groups resources by owner derived from case-insensitive `owner`, `team`, `cost_center` and `environment` tags; missing values become `unassigned`. Responses include counts by group, providers and environments. `GET /api/ownership/costs` optionally correlates groups with the caller's existing tenant costs. No tag or resource is modified.
+3. **Saved views:** `GET /api/views` lists tenant views; `POST /api/views` takes `{"name":"...","filters":{},"description":"..."}` and requires `job:create`. Only `provider`, `type`, `region`, `state`, `owner` and `source` filters are allowlisted; other keys are rejected. `GET /api/views/{name}/run` executes a saved view as a read-only inventory filter (`resources:read`), and `DELETE /api/views/{name}` requires `job:create`. All read paths are tenant-scoped.
+
+CLI equivalents: `snapshot-create`, `snapshots`, `snapshot-latest`, `snapshot ID`, `snapshot-diff --from ID --to ID`, `diff-latest`, `ownership`, `ownership-costs`, `views`, `view-save NAME --filters JSON [--description TEXT]`, `view-run NAME` and `view-delete NAME` (see below). SDK methods: `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view` and `delete_view`.
+
 ## CLI equivalent
 
-Everything above is available through the `pea` CLI (Phases 1–6); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain` and `export_audit_chain`:
+Everything above is available through the `pea` CLI (Phases 1–7); the SDK mirrors these as `mcp_tools`, `issue_mcp_approval`, `call_mcp_tool`, `ask`, `runbooks`, `propose_remediation`, `marketplace`, `install_plan`, `deployment_modes`, `deployment_mode`, `sbom`, `create_apply_plan`, `issue_apply_approval`, `approve_apply_plan`, `execute_apply_plan`, `apply_plan`, `apply_plans`, `apply_adapters`, `audit_chain`, `verify_audit_chain`, `export_audit_chain`, `create_snapshot`, `snapshots`, `latest_snapshot`, `snapshot`, `diff_snapshots`, `diff_latest`, `ownership_map`, `ownership_costs`, `views`, `save_view`, `run_view` and `delete_view`:
 
 ```bash
 python -m pea --role operator --tenant demo jobs
@@ -226,6 +248,18 @@ python -m pea --role operator --tenant demo apply-plans
 python -m pea --role operator --tenant demo apply-adapters
 python -m pea --role auditor --tenant demo audit-chain
 python -m pea --role auditor --tenant demo audit-chain-verify
+python -m pea --role operator --tenant demo snapshot-create --name baseline
+python -m pea --role operator --tenant demo snapshots
+python -m pea --role operator --tenant demo snapshot-latest
+python -m pea --role operator --tenant demo snapshot SNAPSHOT_ID
+python -m pea --role operator --tenant demo snapshot-diff --from FROM_ID --to TO_ID
+python -m pea --role operator --tenant demo diff-latest
+python -m pea --role operator --tenant demo ownership
+python -m pea --role operator --tenant demo ownership-costs
+python -m pea --role operator --tenant demo views
+python -m pea --role operator --tenant demo view-save prod-ownership --filters '{"provider":"aws","state":"running"}' --description "Running AWS resources"
+python -m pea --role operator --tenant demo view-run prod-ownership
+python -m pea --role operator --tenant demo view-delete prod-ownership
 python -m pea --json metrics
 ```
 

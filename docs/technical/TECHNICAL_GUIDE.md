@@ -1,4 +1,4 @@
-# Technical Guide — v0.24.0
+# Technical Guide — v0.25.0
 
 ## Components
 
@@ -30,6 +30,8 @@
 | SBOM | Deterministic CycloneDX-like inventory | `app/sbom.py`, `scripts/generate_sbom.py` |
 | Apply engine | Tenant-scoped plans, risk levels, approval, adapters, rollback | `app/apply.py` |
 | Audit chain | Tenant-scoped SHA-256 chain, verification, JSON export | `app/audit_chain.py` |
+| Snapshots | Tenant-scoped immutable inventory copies, deterministic drift diffs | `app/snapshots.py` |
+| Ownership/views | Tag-derived ownership maps, cost correlation, saved read-only filters | `app/ownership.py` |
 
 ## Configuration
 
@@ -50,6 +52,7 @@ All settings are environment-driven; see `.env.example`.
 - `PEACLOUD_APPROVAL_SECRET`: HMAC secret for MCP and apply approval tokens; empty generates a random per-process secret. Set a stable value in multi-worker deployments so tokens verify across processes (secret is never logged).
 - `PEACLOUD_ALLOW_APPLY`: default `false`. Enables mutating apply adapters only after explicit approval and `confirm=true`; keep false until a real adapter exists.
 - `PEACLOUD_AUDIT_CHAIN_FILE`: optional path for atomically written hash-chain persistence; unset means the chain is in-memory only.
+- `PEACLOUD_SNAPSHOT_FILE`: optional path for durable JSON snapshot persistence; unset means snapshots are in-memory only.
 
 ## Queue semantics
 
@@ -70,6 +73,12 @@ Read-only by default: seven MCP tools only observe tenant data. The only mutatio
 Plans are tenant-scoped and fingerprinted with SHA-256 over their exact steps and context. Step kinds are allowlisted with risk levels: `tag_resource` (low), `set_property`/`start`/`stop` (medium), `resize`/`scale` (high) and `delete` (critical); high/critical steps require `admin`. Approval reuses the `app/mcp.py` HMAC machinery with `PEACLOUD_APPROVAL_SECRET`, bound to tool `apply_plan`, exact plan id + fingerprint, tenant, subject and expiry, and `confirm=true` is required to execute. Adapters are `dry-run` (default, no side effects), `local-log` (in-memory local records only; requires approval, confirm and `PEACLOUD_ALLOW_APPLY=true`) and `provider-stub` (always refuses; no network). A failed step rolls back previously applied steps in reverse order, and events are emitted via `log_event`.
 
 The audit chain in `app/audit_chain.py` is a tenant-scoped SHA-256 hash chain over audit events with optional atomic file persistence (`PEACLOUD_AUDIT_CHAIN_FILE`), tamper verification, JSON export and rejection of secret-like fields. Chain verification checks link integrity; it is not a compliance certification. No network or provider SDK calls ship.
+
+## Drift and ownership execution model
+
+`app/snapshots.py` captures a point-in-time, tenant-scoped local copy of the current read-only inventory: resources are normalized and sorted by id before storage. Snapshots are immutable, optionally persisted as JSON via `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset), and require no provider calls beyond the existing inventory read. `diff_snapshots`/`diff_latest` compare two snapshots deterministically and emit added/removed/changed resources with field-level changes, severity (`high` state; `medium` region/type/provider/tags; otherwise `low`) and counts. Creation and comparison are explicit; there is no polling or continuous automatic drift monitoring.
+
+`app/ownership.py` derives ownership from case-insensitive `owner`, `team`, `cost_center` and `environment` tags (`unassigned` when absent), groups resource counts/providers/environments and can correlate the caller's existing tenant costs. Saved views accept only allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`) and execute as read-only inventory filters. Nothing writes to a provider: no tags, resources or cloud state are modified.
 
 ## Local verification
 

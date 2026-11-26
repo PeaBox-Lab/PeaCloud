@@ -336,3 +336,46 @@ class PeaCloudClient:
 
     def export_audit_chain(self) -> Dict[str, Any]:
         return self._request('GET', 'audit/chain/export')
+
+    def create_snapshot(self, name: str = 'manual') -> Dict[str, Any]:
+        return self._request('POST', 'snapshots', json_body={'name': name})
+
+    def snapshots(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'snapshots')
+
+    def latest_snapshot(self) -> Dict[str, Any]:
+        return self._request('GET', 'snapshots/latest')
+
+    def snapshot(self, snapshot_id: str) -> Dict[str, Any]:
+        return self._request('GET', f'snapshots/{snapshot_id}')
+
+    def diff_snapshots(self, from_id: str = '', to_id: str = '') -> Dict[str, Any]:
+        return self._request(
+            'POST', 'snapshots/diff',
+            json_body={'from_id': from_id, 'to_id': to_id},
+        )
+
+    def diff_latest(self) -> Dict[str, Any]:
+        return self._request('GET', 'snapshots/diff-latest')
+
+    def ownership_map(self) -> Dict[str, Any]:
+        return self._request('GET', 'ownership')
+
+    def ownership_costs(self) -> Dict[str, Any]:
+        return self._request('GET', 'ownership/costs')
+
+    def views(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'views')
+
+    def save_view(self, name: str, filters: Dict[str, Any],
+                  description: str = '') -> Dict[str, Any]:
+        return self._request(
+            'POST', 'views',
+            json_body={'name': name, 'filters': filters, 'description': description},
+        )
+
+    def run_view(self, name: str) -> Dict[str, Any]:
+        return self._request('GET', f'views/{name}/run')
+
+    def delete_view(self, name: str) -> Dict[str, Any]:
+        return self._request('DELETE', f'views/{name}')

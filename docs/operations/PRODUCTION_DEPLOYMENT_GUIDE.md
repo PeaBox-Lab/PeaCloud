@@ -1,4 +1,4 @@
-# Deployment Guide — v0.24.0
+# Deployment Guide — v0.25.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
 
@@ -40,6 +40,12 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - Run chain verification in CI after each deployment or restore: `python -m pea --role auditor --tenant demo audit-chain-verify` (or `POST /api/audit/chain/verify`). Export with `GET /api/audit/chain/export` / `pea audit-chain`. Verification detects tampering and secret-like fields are rejected; it is not a compliance certification.
 - Failed apply steps roll back previously applied steps in reverse order and emit events via `log_event`. This is still a preview with no real provider writes.
 
+## Drift, ownership and saved views (Phase 7 core preview)
+
+- Snapshots are explicit, point-in-time copies of the current read-only inventory: call `POST /api/snapshots` (or `pea snapshot-create`) then `POST /api/snapshots/diff` / `GET /api/snapshots/diff-latest`. There is no polling or built-in scheduler; schedule snapshot creation externally if periodic comparisons are desired.
+- `PEACLOUD_SNAPSHOT_FILE` is optional. When unset, snapshots are in-memory only; when set, place the JSON file on persistent storage with restrictive permissions, include it in backups alongside the audit chain file and document a restore test. Snapshot files contain normalized resource data only and no credentials.
+- Drift diffs, ownership maps (`owner`, `team`, `cost_center`, `environment` tags) and saved views are read-only. Views execute as allowlisted inventory filters only; saving/deleting a view requires `job:create`. This is not continuous compliance monitoring or a certification.
+
 ## Known gaps before internet exposure
 
 - The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
@@ -50,5 +56,6 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - No real LLM/RAG over org documents; agent answers and proposals are deterministic/offline.
 - No signed releases, SBOM signing or SOC2-ready controls/certification.
 - No three design partners running PeaCloud in production.
+- No continuous automatic drift monitoring or external policy bundles/OPA/Cedar compatibility; snapshots, diffs, ownership maps and views are explicit, local and read-only.
 
 Track these in [`docs/product/ROADMAP.md`](../product/ROADMAP.md).

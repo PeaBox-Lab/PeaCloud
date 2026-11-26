@@ -1,4 +1,4 @@
-# Security Model — v0.24.0
+# Security Model — v0.25.0
 
 ## Trust boundaries
 
@@ -16,6 +16,8 @@
 - **Client → apply plans:** plans are tenant-scoped and SHA-256 fingerprinted; approval tokens reuse the MCP HMAC machinery and are bound to `apply_plan`, exact plan id + fingerprint, tenant, subject and expiry. High/critical steps require `admin` and execution requires `confirm=true`; adapter choice is enforced server-side.
 - **Audit events → hash chain:** events append to a tenant-scoped SHA-256 chain with optional atomic file persistence. Verification detects tampering, secret-like fields are rejected, and chain reads/export require `audit:read` with tenant filtering.
 - **Client → marketplace/SBOM:** plugin manifests are validated and checksum-verified in constant time; install plans are offline proposals and never import entrypoints. The SBOM is generated deterministically from dependency manifests and contains no secrets.
+- **API → snapshot store:** snapshots are immutable, tenant-scoped copies of normalized resource data, optionally persisted as JSON via `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset). Diffs compare snapshots only; they never read or write a provider.
+- **Client → saved views:** views are tenant-scoped records with allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`). Reading and running views require `resources:read`; saving and deleting require `job:create`.
 
 ## Authorization
 
@@ -59,6 +61,16 @@ Permissions are enforced server-side through `require_permission(...)`:
 - The tenant-scoped SHA-256 chain is optionally written atomically to `PEACLOUD_AUDIT_CHAIN_FILE`; verification detects tampering. This is not SOC2 certification or any other compliance certification, and it does not make the deployment production-ready.
 - There is still no real LLM/RAG, no hosted BYOC tier and no real provider apply adapter with credentials.
 
+## Snapshot and view security (Phase 7 core preview)
+
+- Snapshots and views are tenant-scoped: list/get/diff/run/delete paths cannot observe or act on another tenant's snapshots or saved views.
+- Snapshots contain normalized resource data only (`id`, `name`, `provider`, `type`, `region`, `state`, `tenant`, `tags`, `extra`, `source`); no secrets, credentials or environment values are stored. Optional file persistence via `PEACLOUD_SNAPSHOT_FILE` should use restrictive permissions and backups.
+- Snapshots are immutable point-in-time copies built from the existing read-only inventory. Resource state is never changed by creating, reading or diffing a snapshot.
+- Diffs are deterministic and read-only: they compare two snapshots from the same tenant and produce added/removed/changed entries, field-level changes, severity and counts. They make no provider calls and do not poll, so this is not continuous drift monitoring.
+- Ownership is derived from case-insensitive `owner`, `team`, `cost_center` and `environment` tags (`unassigned` when absent); cost correlation uses the caller's existing tenant costs. No tag or resource is mutated.
+- Saved views accept only allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`). Running a view is a read-only inventory filter requiring `resources:read`; saving and deleting views require `job:create`.
+- This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no real LLM/RAG, no hosted BYOC tier and no real provider write path.
+
 ## Current limitations
 
 - The base audit store is in-memory; the Phase 6 hash chain has optional file persistence, but there is no durable database audit store.
@@ -77,3 +89,4 @@ Permissions are enforced server-side through `require_permission(...)`:
 6. Set `PEACLOUD_AUDIT_CHAIN_FILE` to a backed-up path if chain durability is needed, and run `POST /api/audit/chain/verify` (or `pea audit-chain-verify`) in CI; JSON/CSV export from the base in-memory store is unchanged.
 7. `PEACLOUD_APPROVAL_SECRET` set to the same stable value for every API worker that may verify MCP and apply approval tokens.
 8. Keep `PEACLOUD_ALLOW_APPLY=false` until a real provider adapter exists; use `dry-run` for previews and prefer `provider-stub` where no mutation is intended.
+9. Set `PEACLOUD_SNAPSHOT_FILE` to a backed-up path with restrictive permissions if snapshot durability is needed; snapshots are in-memory when unset and contain normalized resource data only.

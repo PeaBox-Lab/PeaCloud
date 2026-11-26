@@ -107,6 +107,27 @@ PeaCloud is the **lightweight, self-hostable control plane for cloud operations*
 
 **Exit:** criteria remain open — the shipped core performs dry-run/in-memory local operations only, with no real provider mutations, network/provider SDK calls, compliance certification or production-readiness claim. All unchecked items above are required before exit.
 
+## Phase 7 — Drift, ownership and saved views (v0.25.0, core shipped)
+
+**Goal:** explicit, local and read-only inventory snapshots, drift diffs, tag-derived ownership and reusable views; no continuous monitoring or provider writes.
+
+- [x] Tenant-scoped immutable inventory snapshots with normalized, id-sorted resources; snapshots are point-in-time copies, optionally persisted to `PEACLOUD_SNAPSHOT_FILE` (in-memory when unset).
+- [x] Deterministic added/removed/changed drift diffs with field-level changes, severity (`high` state; `medium` region/type/provider/tags; otherwise `low`) and counts. Diffs are explicit; no polling or scheduled detection.
+- [x] Ownership maps from case-insensitive `owner`, `team`, `cost_center` and `environment` tags with grouped resource counts/providers/environments and optional tenant cost correlation.
+- [x] Saved views with allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`), executed as read-only inventory filters; API endpoints, SDK methods, CLI commands and a frontend Drift page.
+- [ ] Automatic scheduled drift detection and notifications.
+- [ ] External policy bundles with OPA/Cedar compatibility.
+- [ ] Resource relationship maps.
+- [ ] Full saved-view sharing/ownership RBAC.
+- [ ] Real provider adapters.
+- [ ] SSO/SAML/SCIM.
+- [ ] High availability (HA).
+- [ ] Signed releases (including SBOM signing).
+- [ ] SOC2-ready controls.
+- [ ] Three design partners in production.
+
+**Exit:** criteria remain open — snapshots, diffs, ownership maps and views are explicit, local and read-only, with no automatic drift monitoring, provider writes, compliance certification or production-readiness claim. All unchecked items above are required before exit.
+
 ## Anti-goals
 
 - Do not compete with CyberChef/DevToys on utility breadth; federate to them via plugins.
