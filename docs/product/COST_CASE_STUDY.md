@@ -1,4 +1,4 @@
-# Savings case study template — v0.32.0
+# Savings case study template — v0.33.0
 
 Status: **not populated**. PeaCloud does not include a savings case study with invented numbers. Publish this document only after reconciling a real FOCUS export from the billing account you are describing. No FOCUS export, savings figure or provider-console proof is bundled with PeaCloud.
 
@@ -62,4 +62,4 @@ python -m pea --role operator --tenant demo case-study-publish <reconciliation-i
 - A passing variance gate is evidence about the supplied export and expected values, not provider-console proof, a production-readiness or compliance claim.
 - Rightsizing acceptance is a plan-only AWS tag handoff; it never approves, executes, stops, resizes or deletes.
 - Preview teardown verification proves observed resources are stopped or absent, not proven destruction; `delivered_in_time` is wall-clock time since plan creation, not measured provider delivery time.
-- Report HMAC is a deployment-local integrity hint, not a signed software release, SBOM signing, third-party attestation or SOC2 evidence. Reports are in-memory and process-local.
+- Report HMAC is a deployment-local integrity hint, not a signed software release, SBOM signing, third-party attestation or SOC2 evidence. Reports are process-local by default; `PEACLOUD_COST_PROOF_FILE` optionally persists them as an atomic tenant-keyed JSON file. `POST /api/cost-proof/export` produces a hash-addressed read-only bundle and retention is an explicit, audited operator action with no background cleanup.

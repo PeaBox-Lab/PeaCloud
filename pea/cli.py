@@ -49,6 +49,11 @@ EPILOG = """examples:
   pea --role operator --tenant demo cost-reconciliations
   pea --role operator --tenant demo rightsizing-accept t1:stop_idle:i-1 --idempotency-key idem-1
   pea --role operator --tenant demo case-studies
+  pea --role operator --tenant demo identity-providers
+  pea --role admin --tenant demo scim-provision acme --resource '{"userName":"alice","groups":["ops"]}'
+  pea --role admin --tenant demo tenants
+  pea --role admin --tenant demo tenant-export demo-team
+  pea --role operator --tenant demo migration-verify
   pea --role admin --tenant demo schedule-create drift_check --interval 3600
   pea --role operator --tenant demo scheduler-status
   pea --role operator --tenant demo alerts
@@ -385,6 +390,43 @@ def build_parser() -> argparse.ArgumentParser:
     study_cmd.add_argument('--assumptions', required=True, help='JSON list of assumptions')
     study_cmd.add_argument('--savings', type=float, default=None)
     sub.add_parser('case-studies', help='List published case studies')
+
+    sub.add_parser('identity-providers', help='List operator-configured identity providers')
+    verify_cmd = sub.add_parser('identity-verify', help='Verify and map a federated identity token')
+    verify_cmd.add_argument('provider')
+    verify_source = verify_cmd.add_mutually_exclusive_group(required=True)
+    verify_source.add_argument('--token', help='Token value (prefer --token-file)')
+    verify_source.add_argument('--token-file', help='Path to a file containing the token')
+    scim_cmd = sub.add_parser('scim-provision', help='Provision an operator-supplied SCIM-like user record')
+    scim_cmd.add_argument('provider')
+    scim_cmd.add_argument('--resource', required=True, help='JSON SCIM User resource')
+    scim_cmd.add_argument('--tenant', help='Explicit tenant override for the provisioning record')
+    sub.add_parser('identity-users', help='List provisioned identity users for the current tenant')
+    sub.add_parser('migration-plan', help='Show the offline Postgres/RLS migration plan')
+    sub.add_parser('migration-verify', help='Statically verify the Postgres/RLS migration scaffold')
+    sub.add_parser('persistence-status', help='Show configured optional durable state paths')
+    sub.add_parser('tenants', help='List tenant lifecycle records')
+    tenant_create_cmd = sub.add_parser('tenant-create', help='Create a tenant lifecycle record')
+    tenant_create_cmd.add_argument('name')
+    tenant_create_cmd.add_argument('--metadata', default='{}', help='JSON metadata object')
+    tenant_state_cmd = sub.add_parser('tenant-state', help='Enable or disable a tenant')
+    tenant_state_cmd.add_argument('name')
+    tenant_state_cmd.add_argument('--enable', dest='enabled', action='store_true')
+    tenant_state_cmd.add_argument('--disable', dest='enabled', action='store_false')
+    tenant_state_cmd.set_defaults(enabled=None)
+    tenant_export_cmd = sub.add_parser('tenant-export', help='Export and archive one tenant')
+    tenant_export_cmd.add_argument('name')
+    tenant_delete_cmd = sub.add_parser('tenant-delete', help='Delete a tenant after exporting a durable copy')
+    tenant_delete_cmd.add_argument('name')
+    tenant_delete_cmd.add_argument('--confirm', action='store_true', help='Confirm the destructive operation')
+    sub.add_parser('rbac-policies', help='Show centralized RBAC policy scaffolding')
+    decision_cmd = sub.add_parser('rbac-decision', help='Evaluate an RBAC decision for the current principal')
+    decision_cmd.add_argument('resource')
+    decision_cmd.add_argument('action')
+    decision_cmd.add_argument('--metadata', default='{}', help='JSON metadata object')
+    sub.add_parser('cost-proof-export', help='Export durable cost-proof records for the current tenant')
+    retention_cmd = sub.add_parser('cost-proof-retention', help='Apply explicit cost-proof retention')
+    retention_cmd.add_argument('--days', type=float, required=True)
 
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
@@ -802,6 +844,53 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         )
     if command == 'case-studies':
         return client.case_studies()
+    if command == 'identity-providers':
+        return client.identity_providers()
+    if command == 'identity-verify':
+        token = args.token
+        if args.token_file:
+            with open(args.token_file, encoding='utf-8') as handle:
+                token = handle.read().strip()
+        return client.identity_verify(args.provider, token)
+    if command == 'scim-provision':
+        resource = json.loads(args.resource)
+        if not isinstance(resource, dict):
+            raise ValueError('--resource must be a JSON object')
+        return client.provision_scim(args.provider, resource, args.tenant)
+    if command == 'identity-users':
+        return client.identity_users()
+    if command == 'migration-plan':
+        return client.postgres_migration_plan()
+    if command == 'migration-verify':
+        return client.verify_postgres_migration()
+    if command == 'persistence-status':
+        return client.persistence_status()
+    if command == 'tenants':
+        return client.tenants()
+    if command == 'tenant-create':
+        metadata = json.loads(args.metadata)
+        if not isinstance(metadata, dict):
+            raise ValueError('--metadata must be a JSON object')
+        return client.create_tenant(args.name, metadata)
+    if command == 'tenant-state':
+        if args.enabled is None:
+            raise ValueError('specify exactly one of --enable or --disable')
+        return client.set_tenant_state(args.name, args.enabled)
+    if command == 'tenant-export':
+        return client.export_tenant(args.name)
+    if command == 'tenant-delete':
+        return client.delete_tenant(args.name, confirm=args.confirm)
+    if command == 'rbac-policies':
+        return client.rbac_policies()
+    if command == 'rbac-decision':
+        metadata = json.loads(args.metadata)
+        if not isinstance(metadata, dict):
+            raise ValueError('--metadata must be a JSON object')
+        return client.rbac_decision(args.resource, args.action, metadata)
+    if command == 'cost-proof-export':
+        return client.export_cost_proof()
+    if command == 'cost-proof-retention':
+        return client.apply_cost_proof_retention(args.days)
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -913,6 +1002,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'provider-plan': ['name', 'provider', 'origin', 'apply_allowed'],
         'cost-reconciliations': ['id', 'created_at', 'actual_usd', 'expected_usd', 'variance_pct'],
         'case-studies': ['id', 'reconciliation_id', 'savings_claim_status', 'created_at'],
+        'identity-users': ['id', 'tenant', 'provider', 'subject', 'role', 'active'],
+        'tenants': ['name', 'status', 'created_at'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
         'cancel': ['id', 'kind', 'status'],

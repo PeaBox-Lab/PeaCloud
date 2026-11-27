@@ -327,6 +327,95 @@ export class PeaCloudClient {
   costCaseStudies(): Promise<Record<string, unknown>[]> {
     return this.request('/api/cost-proof/case-studies');
   }
+
+  identityProviders(): Promise<Record<string, unknown>> {
+    return this.request('/api/identity/providers');
+  }
+
+  identityVerify(provider: string, token: string): Promise<Record<string, unknown>> {
+    return this.request('/api/identity/verify', {
+      method: 'POST', body: JSON.stringify({ provider, token }),
+    });
+  }
+
+  provisionScim(
+    provider: string, resource: Record<string, unknown>, tenant?: string
+  ): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { provider, resource };
+    if (tenant !== undefined) body.tenant = tenant;
+    return this.request('/api/identity/scim/provision', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+  }
+
+  identityUsers(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/identity/users');
+  }
+
+  postgresMigrationPlan(): Promise<Record<string, unknown>> {
+    return this.request('/api/postgres/migration-plan');
+  }
+
+  verifyPostgresMigration(): Promise<Record<string, unknown>> {
+    return this.request('/api/postgres/migration/verify', {
+      method: 'POST', body: '{}',
+    });
+  }
+
+  persistenceStatus(): Promise<Record<string, unknown>> {
+    return this.request('/api/persistence/status');
+  }
+
+  tenants(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/tenants');
+  }
+
+  createTenant(name: string, metadata: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    return this.request('/api/tenants', {
+      method: 'POST', body: JSON.stringify({ name, metadata }),
+    });
+  }
+
+  setTenantState(name: string, enabled: boolean): Promise<Record<string, unknown>> {
+    return this.request(`/api/tenants/${encodeURIComponent(name)}/state`, {
+      method: 'POST', body: JSON.stringify({ enabled }),
+    });
+  }
+
+  exportTenant(name: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/tenants/${encodeURIComponent(name)}/export`);
+  }
+
+  deleteTenant(name: string, confirm = false): Promise<Record<string, unknown>> {
+    const suffix = confirm ? '?confirm=true' : '';
+    return this.request(`/api/tenants/${encodeURIComponent(name)}${suffix}`, {
+      method: 'DELETE',
+    });
+  }
+
+  rbacPolicies(): Promise<Record<string, unknown>> {
+    return this.request('/api/rbac/policies');
+  }
+
+  rbacDecision(
+    resource: string, action: string, metadata: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> {
+    return this.request('/api/rbac/decisions', {
+      method: 'POST', body: JSON.stringify({ resource, action, metadata }),
+    });
+  }
+
+  exportCostProof(): Promise<Record<string, unknown>> {
+    return this.request('/api/cost-proof/export', {
+      method: 'POST', body: '{}',
+    });
+  }
+
+  applyCostProofRetention(retentionDays: number): Promise<Record<string, unknown>> {
+    return this.request('/api/cost-proof/retention', {
+      method: 'POST', body: JSON.stringify({ retention_days: retentionDays }),
+    });
+  }
 }
 
 export default PeaCloudClient;

@@ -81,6 +81,7 @@ const NAV = [
   ['Query', Database, 'resources:read'],
   ['Workers', Workflow, 'job:read'],
   ['Analytics', Activity, 'metrics:read'],
+  ['Identity', Users, 'tenant:read'],
   ['Settings', Settings, 'overview']
 ] as const;
 
@@ -210,6 +211,18 @@ function App() {
   const [shareName, setShareName] = useState('');
   const [shareVisibility, setShareVisibility] = useState('tenant');
   const [shareRoles, setShareRoles] = useState('');
+  const [identityProviders, setIdentityProviders] = useState<any>(null);
+  const [identityUsers, setIdentityUsers] = useState<any[]>([]);
+  const [tenantRecords, setTenantRecords] = useState<any[]>([]);
+  const [migrationPlan, setMigrationPlan] = useState<any>(null);
+  const [persistenceStatus, setPersistenceStatus] = useState<any>(null);
+  const [rbacPolicies, setRbacPolicies] = useState<any>(null);
+  const [identityProvider, setIdentityProvider] = useState('');
+  const [identityToken, setIdentityToken] = useState('');
+  const [scimResource, setScimResource] = useState('{"userName":"alice","groups":["ops"]}');
+  const [newTenant, setNewTenant] = useState('');
+  const [retentionDays, setRetentionDays] = useState('30');
+  const [identityResult, setIdentityResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -385,6 +398,81 @@ function App() {
       await sdk.publishCaseStudy({ reconciliation_id: reconciliationId, assumptions });
       notify('Case study generated from the selected real export');
       await loadCostProof();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function loadIdentity() {
+    try {
+      const [providers, users, status, plan, policies] = await Promise.all([
+        sdk.identityProviders(),
+        sdk.identityUsers(),
+        sdk.persistenceStatus(),
+        sdk.postgresMigrationPlan(),
+        sdk.rbacPolicies()
+      ]);
+      setIdentityProviders(providers);
+      setIdentityUsers(users || []);
+      setPersistenceStatus(status);
+      setMigrationPlan(plan);
+      setRbacPolicies(policies);
+      const names = (providers.providers || []) as any[];
+      if (!identityProvider && names.length) setIdentityProvider(names[0].name || '');
+      if (can('tenant:read')) setTenantRecords(await sdk.tenants());
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function verifyFederatedToken() {
+    try {
+      if (!identityProvider) throw new Error('Configure an identity provider first');
+      setIdentityResult(await sdk.identityVerify(identityProvider, identityToken));
+      notify('Token verified and mapped with explicit group/tenant rules');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function provisionUser() {
+    try {
+      const resource = JSON.parse(scimResource);
+      setIdentityResult(await sdk.provisionScim(identityProvider, resource, tenant));
+      notify('SCIM-like record provisioned; no IdP was contacted');
+      await loadIdentity();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function createTenantRecord() {
+    try {
+      await sdk.createTenant(newTenant, { source: 'gui' });
+      setNewTenant('');
+      notify('Tenant record created');
+      await loadIdentity();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function toggleTenant(name: string, enabled: boolean) {
+    try {
+      await sdk.setTenantState(name, enabled);
+      notify(`Tenant ${name} ${enabled ? 'enabled' : 'disabled'}`);
+      await loadIdentity();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function exportTenantRecord(name: string) {
+    try {
+      const result = await sdk.exportTenant(name);
+      setIdentityResult(result);
+      notify(`Archived export for ${name}`);
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function exportCostProofData() {
+    try { setIdentityResult(await sdk.exportCostProof()); notify('Cost-proof export generated'); }
+    catch (e: any) { notify(e.message, true); }
+  }
+
+  async function applyRetention() {
+    try {
+      setIdentityResult(await sdk.applyCostProofRetention(Number(retentionDays)));
+      notify('Explicit retention applied; no background cleanup runs');
     } catch (e: any) { notify(e.message, true); }
   }
 
@@ -996,7 +1084,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.32.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.33.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -2062,6 +2150,103 @@ function App() {
           </section>
         )}
 
+        {page === 'Identity' && (
+          <section>
+            <div className="title"><h2>Enterprise identity &amp; persistence</h2></div>
+            <p className="hint">Federation maps operator-configured claims to existing roles; no IdP is contacted, raw SAML XML is not parsed, and dev headers stay opt-in. Postgres/RLS is an offline scaffold that PeaCloud never applies automatically.</p>
+            <div className="actions">
+              <button onClick={loadIdentity}><RefreshCw size={15} /> Load identity state</button>
+              {can('tenant:read') && <button onClick={verifyFederatedToken}>Verify federated token</button>}
+            </div>
+
+            <h3>Identity providers</h3>
+            {identityProviders && (
+              <pre className="details">{JSON.stringify(identityProviders, null, 2)}</pre>
+            )}
+            <div className="enqueue-row">
+              <label>Provider
+                <input value={identityProvider} onChange={(e) => setIdentityProvider(e.target.value)} placeholder="acme-idp" aria-label="Identity provider" />
+              </label>
+              <label>Token
+                <input type="password" value={identityToken} onChange={(e) => setIdentityToken(e.target.value)} aria-label="Federated token" />
+              </label>
+            </div>
+
+            {can('tenant:read') && (
+              <>
+                <h3>SCIM-like provisioning</h3>
+                <textarea className="sql-input" value={scimResource} onChange={(e) => setScimResource(e.target.value)} rows={3} aria-label="SCIM resource JSON" />
+                <div className="actions"><button onClick={provisionUser}>Provision user record</button></div>
+              </>
+            )}
+
+            <h3>Provisioned users</h3>
+            {identityUsers.length > 0 ? (
+              <table className="data-table">
+                <thead><tr><th>Subject</th><th>Tenant</th><th>Role</th><th>Active</th></tr></thead>
+                <tbody>
+                  {identityUsers.map((user) => (
+                    <tr key={user.id}>
+                      <td>{user.subject}</td><td>{user.tenant}</td><td>{user.role}</td><td>{String(user.active)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p className="hint">No provisioned users for this tenant.</p>}
+
+            <h3>Tenant lifecycle</h3>
+            <p className="hint">A tenant export is archived before disable/delete. Audit history is append-only and is never rewritten.</p>
+            {can('tenant:read') && (
+              <div className="enqueue-row">
+                <label>New tenant <input value={newTenant} onChange={(e) => setNewTenant(e.target.value)} aria-label="New tenant" /></label>
+                <button onClick={createTenantRecord} disabled={!newTenant}>Create</button>
+              </div>
+            )}
+            {tenantRecords.length > 0 && (
+              <table className="data-table">
+                <thead><tr><th>Tenant</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>
+                  {tenantRecords.map((record) => (
+                    <tr key={record.name}>
+                      <td>{record.name}</td><td>{record.status}</td>
+                      <td className="actions">
+                        <button onClick={() => exportTenantRecord(record.name)}>Export</button>
+                        {can('tenant:read') && record.status !== 'deleted' && (
+                          <button onClick={() => toggleTenant(record.name, record.status !== 'active')}>
+                            {record.status === 'active' ? 'Disable' : 'Enable'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            <h3>Durable cost-proof state</h3>
+            <p className="hint">Persistence is opt-in via environment paths. Export and retention are explicit operator actions; no background cleanup runs.</p>
+            <div className="enqueue-row">
+              <label>Retention days <input type="number" min="1" value={retentionDays} onChange={(e) => setRetentionDays(e.target.value)} /></label>
+              <button onClick={exportCostProofData}>Export proof data</button>
+              {can('job:create') && <button onClick={applyRetention}>Apply retention</button>}
+            </div>
+
+            <h3>Postgres / RLS scaffold</h3>
+            {migrationPlan && (
+              <pre className="details">{JSON.stringify({
+                path: migrationPlan.path,
+                checksum_sha256: migrationPlan.checksum_sha256,
+                applied: migrationPlan.applied,
+                requires_copy_first: migrationPlan.requires_copy_first,
+                valid: migrationPlan.verification?.valid
+              }, null, 2)}</pre>
+            )}
+            {persistenceStatus && <pre className="details">{JSON.stringify(persistenceStatus, null, 2)}</pre>}
+            {rbacPolicies && <pre className="details">{JSON.stringify(rbacPolicies, null, 2)}</pre>}
+            {identityResult && <pre className="details">{JSON.stringify(identityResult, null, 2)}</pre>}
+          </section>
+        )}
+
         {page === 'Settings' && (
           <section>
             <div className="title"><h2>Connection</h2></div>
@@ -2072,7 +2257,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.32.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.33.0</b></p>
           </section>
         )}
       </main>

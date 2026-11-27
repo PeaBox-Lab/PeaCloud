@@ -71,6 +71,8 @@ def jwt_algorithm() -> str:
 
 def get_principal(request: Request) -> Principal:
     """Authenticate a request and return the authenticated principal."""
+
+    principal: Principal
     if dev_mode_enabled():
         role = request.headers.get('X-Role')
         tenant = request.headers.get('X-Tenant')
@@ -82,46 +84,68 @@ def get_principal(request: Request) -> Principal:
         if role not in ROLE_PERMISSIONS:
             raise HTTPException(status_code=403, detail=f'Unknown role: {role}')
         subject = request.headers.get('X-Subject') or f'dev:{role}@{tenant}'
-        return Principal(
+        principal = Principal(
             subject=subject,
             role=role,
             tenant=tenant,
             permissions=ROLE_PERMISSIONS[role],
         )
+    else:
+        authorization = request.headers.get('Authorization', '')
+        scheme, _, token = authorization.partition(' ')
+        if scheme.lower() != 'bearer' or not token.strip():
+            raise HTTPException(status_code=401, detail='Bearer token required')
+        token = token.strip()
 
-    authorization = request.headers.get('Authorization', '')
-    scheme, _, token = authorization.partition(' ')
-    if scheme.lower() != 'bearer' or not token.strip():
-        raise HTTPException(status_code=401, detail='Bearer token required')
+        # Federated tokens carry an explicit IdP name and are mapped through
+        # operator-configured group/tenant rules. Local JWTs remain unchanged.
+        from app import identity
 
-    secret = jwt_secret()
-    if not secret:
-        raise HTTPException(status_code=401, detail='JWT secret not configured')
+        try:
+            mapped = identity.federation_principal(token)
+        except identity.IdentityError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc))
+        if mapped is not None:
+            principal = Principal(
+                subject=mapped['subject'],
+                role=mapped['role'],
+                tenant=mapped['tenant'],
+                permissions=frozenset(mapped['permissions']),
+            )
+        else:
+            secret = jwt_secret()
+            if not secret:
+                raise HTTPException(status_code=401, detail='JWT secret not configured')
+            try:
+                claims = jwt.decode(
+                    token,
+                    secret,
+                    algorithms=[jwt_algorithm()],
+                    options={'require': ['sub', 'role', 'tenant', 'exp']},
+                )
+            except jwt.ExpiredSignatureError:
+                raise HTTPException(status_code=401, detail='Token expired')
+            except jwt.InvalidTokenError:
+                raise HTTPException(status_code=401, detail='Invalid token')
 
+            subject, role, tenant = claims.get('sub'), claims.get('role'), claims.get('tenant')
+            if not all(isinstance(value, str) and value for value in (subject, role, tenant)):
+                raise HTTPException(status_code=401, detail='Token is missing required claims')
+            if role not in ROLE_PERMISSIONS:
+                raise HTTPException(status_code=403, detail=f'Unknown role: {role}')
+            principal = Principal(
+                subject=subject,
+                role=role,
+                tenant=tenant,
+                permissions=ROLE_PERMISSIONS[role],
+            )
+
+    from app import tenants
     try:
-        claims = jwt.decode(
-            token.strip(),
-            secret,
-            algorithms=[jwt_algorithm()],
-            options={'require': ['sub', 'role', 'tenant', 'exp']},
-        )
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail='Token expired')
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail='Invalid token')
-
-    subject, role, tenant = claims.get('sub'), claims.get('role'), claims.get('tenant')
-    if not all(isinstance(value, str) and value for value in (subject, role, tenant)):
-        raise HTTPException(status_code=401, detail='Token is missing required claims')
-    if role not in ROLE_PERMISSIONS:
-        raise HTTPException(status_code=403, detail=f'Unknown role: {role}')
-
-    return Principal(
-        subject=subject,
-        role=role,
-        tenant=tenant,
-        permissions=ROLE_PERMISSIONS[role],
-    )
+        tenants.ensure_active(principal.tenant)
+    except tenants.TenantError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    return principal
 
 
 def require_permission(permission: str):

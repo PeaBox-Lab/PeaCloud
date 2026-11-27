@@ -33,11 +33,12 @@ from uuid import uuid4
 
 from app import apply as apply_module
 from app import cost as cost_module
-from app import inventory, provider_apply, rightsizing
+from app import inventory, persistence, provider_apply, rightsizing
 
 FORMAT = 'peacloud-cost-proof-v1'
 APPROVAL_ENV = 'PEACLOUD_APPROVAL_SECRET'
 PREVIEW_MAX_SECONDS = 600
+STORE_ENV = 'PEACLOUD_COST_PROOF_FILE'
 MAX_ROWS = 100_000
 DEFAULT_VARIANCE_THRESHOLD = 10.0
 COST_BASES = ('billed', 'effective')
@@ -50,6 +51,32 @@ _lock = threading.RLock()
 _reconciliations: dict[str, list[dict]] = {}
 _previews: dict[str, list[dict]] = {}
 _case_studies: dict[str, list[dict]] = {}
+_store = persistence.JsonStore(STORE_ENV, 'cost_proof')
+_loaded = False
+
+
+def _load_persisted() -> None:
+    """Load operator-configured durable state once per process."""
+
+    global _loaded
+    if _loaded or not _store.path:
+        return
+    for tenant in _store.tenants():
+        values = _store.read(tenant) or {}
+        _reconciliations[tenant] = copy.deepcopy(values.get('reconciliations') or [])
+        _previews[tenant] = copy.deepcopy(values.get('previews') or [])
+        _case_studies[tenant] = copy.deepcopy(values.get('case_studies') or [])
+    _loaded = True
+
+
+def _persist(tenant: str) -> None:
+    if not _store.path:
+        return
+    _store.replace(tenant, {
+        'reconciliations': copy.deepcopy(_reconciliations.get(tenant, [])),
+        'previews': copy.deepcopy(_previews.get(tenant, [])),
+        'case_studies': copy.deepcopy(_case_studies.get(tenant, [])),
+    })
 
 
 class CostProofError(Exception):
@@ -250,6 +277,7 @@ def reconcile_focus(
     """Reconcile a real FOCUS export and store a hash-addressed variance report."""
 
     name = _require_tenant(tenant)
+    _load_persisted()
     basis = str(cost_basis or 'billed').strip().lower()
     if basis not in COST_BASES:
         raise CostProofError(f'cost_basis must be one of {COST_BASES}')
@@ -358,11 +386,13 @@ def reconcile_focus(
     }
     with _lock:
         _reconciliations.setdefault(name, []).append(report)
+        _persist(name)
     return copy.deepcopy(report)
 
 
 def reconciliations(tenant: Any) -> list[dict]:
     name = _require_tenant(tenant)
+    _load_persisted()
     with _lock:
         return copy.deepcopy(_reconciliations.get(name, []))
 
@@ -474,6 +504,7 @@ def plan_preview(
     """Create a guarded, time-bounded preview plan with explicit guardrails."""
 
     owner = _require_tenant(tenant)
+    _load_persisted()
     title = str(name or '').strip()
     if not title:
         raise CostProofError('name is required')
@@ -558,6 +589,7 @@ def plan_preview(
     }
     with _lock:
         _previews.setdefault(owner, []).append(proof)
+        _persist(owner)
     return {
         'proof': copy.deepcopy(proof),
         'plan': plan.to_dict(),
@@ -574,6 +606,7 @@ def get_preview(tenant: Any, proof_id: str) -> dict:
 
 def previews(tenant: Any) -> list[dict]:
     name = _require_tenant(tenant)
+    _load_persisted()
     with _lock:
         return copy.deepcopy(_previews.get(name, []))
 
@@ -621,6 +654,7 @@ def verify_preview(
         for index, existing in enumerate(_previews.get(name, [])):
             if existing['id'] == proof_id:
                 _previews[name][index] = result
+        _persist(name)
     return copy.deepcopy(result)
 
 
@@ -637,6 +671,7 @@ def build_case_study(
     """Publish a case study only from a real, stored reconciliation report."""
 
     name = _require_tenant(tenant)
+    _load_persisted()
     report = get_reconciliation(name, reconciliation_id)
     if assumptions is None:
         assumptions = []
@@ -681,11 +716,13 @@ def build_case_study(
     }
     with _lock:
         _case_studies.setdefault(name, []).append(study)
+        _persist(name)
     return copy.deepcopy(study)
 
 
 def case_studies(tenant: Any) -> list[dict]:
     name = _require_tenant(tenant)
+    _load_persisted()
     with _lock:
         return copy.deepcopy(_case_studies.get(name, []))
 
@@ -702,17 +739,96 @@ def evidence_snapshot(tenant: Any) -> dict:
     })
 
 
+def export_bundle(tenant: Any) -> dict:
+    """Export all durable cost-proof records for one tenant."""
+
+    name = _require_tenant(tenant)
+    document = {
+        'format': FORMAT,
+        'tenant': name,
+        'reconciliations': reconciliations(name),
+        'previews': previews(name),
+        'case_studies': case_studies(name),
+    }
+    return {
+        **document,
+        'content_hash': hashlib.sha256(_canonical(document).encode('utf-8')).hexdigest(),
+        'read_only': True,
+    }
+
+
+def apply_retention(tenant: Any, retention_days: float) -> dict:
+    """Drop records older than ``retention_days``. Explicit and audited only."""
+
+    name = _require_tenant(tenant)
+    _load_persisted()
+    try:
+        days = float(retention_days)
+    except (TypeError, ValueError):
+        raise CostProofError('retention_days must be a number') from None
+    if not math.isfinite(days) or days <= 0:
+        raise CostProofError('retention_days must be a finite positive number')
+    cutoff = time.time() - days * 86400.0
+
+    def keep(item: dict) -> bool:
+        return float(item.get('created_at') or item.get('started_at') or 0.0) >= cutoff
+
+    with _lock:
+        counts = {
+            'reconciliations': len(_reconciliations.get(name, [])),
+            'previews': len(_previews.get(name, [])),
+            'case_studies': len(_case_studies.get(name, [])),
+        }
+        _reconciliations[name] = [
+            item for item in _reconciliations.get(name, []) if keep(item)
+        ]
+        _previews[name] = [item for item in _previews.get(name, []) if keep(item)]
+        _case_studies[name] = [
+            item for item in _case_studies.get(name, []) if keep(item)
+        ]
+        _persist(name)
+    removed = {
+        key: counts[key] - len({
+            'reconciliations': _reconciliations[name],
+            'previews': _previews[name],
+            'case_studies': _case_studies[name],
+        }[key])
+        for key in counts
+    }
+    return {
+        'tenant': name,
+        'retention_days': days,
+        'removed': removed,
+        'note': 'Explicit retention only; no background cleanup runs.',
+    }
+
+
+def purge(tenant: Any) -> None:
+    name = _require_tenant(tenant)
+    with _lock:
+        _reconciliations.pop(name, None)
+        _previews.pop(name, None)
+        _case_studies.pop(name, None)
+        if _store.path:
+            _store.delete(name)
+
+
 def reset() -> None:
+    global _loaded
     with _lock:
         _reconciliations.clear()
         _previews.clear()
         _case_studies.clear()
+        if _store.path:
+            _store.reset()
+        _loaded = False
 
 
 __all__ = [
     'APPROVAL_ENV', 'COST_BASES', 'DEFAULT_VARIANCE_THRESHOLD', 'FORMAT',
-    'MAX_ROWS', 'PREVIEW_MAX_SECONDS', 'CostProofError', 'accept_rightsizing',
-    'build_case_study', 'case_studies', 'evidence_snapshot', 'get_preview',
-    'get_reconciliation', 'parse_focus', 'previews', 'reconcile_focus',
-    'reconciliations', 'reset', 'verify_preview',
+    'MAX_ROWS', 'PREVIEW_MAX_SECONDS', 'STORE_ENV', 'CostProofError',
+    'accept_rightsizing', 'apply_retention', 'build_case_study', 'case_studies',
+    'evidence_snapshot', 'export_bundle', 'get_preview', 'get_reconciliation',
+    'parse_focus', 'previews', 'purge', 'reconcile_focus', 'reconciliations',
+    'reset', 'verify_preview',
 ]

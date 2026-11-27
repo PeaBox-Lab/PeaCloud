@@ -25,18 +25,23 @@ from app import discovery
 from app import drift_rules
 from app import estimates
 from app import evidence
+from app import identity
 from app import integrations
 from app import marketplace
 from app import mcp
 from app import ownership
 from app import policy_bundles
+from app import persistence
 from app import policy_engines
+from app import postgres
 from app import provider_apply
+from app import rbac
 from app import rightsizing
 from app import relationships
 from app import runbooks
 from app import scheduler
 from app import snapshots
+from app import tenants
 from app import view_sharing
 from app import sbom
 from app import trust
@@ -58,7 +63,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.32.0'
+VERSION = '0.33.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -448,6 +453,36 @@ class CaseStudyRequest(BaseModel):
     reconciliation_id: str
     assumptions: list[str] = []
     verified_savings_usd: Optional[float] = None
+
+
+class IdentityVerifyRequest(BaseModel):
+    provider: str
+    token: str
+
+
+class ScimProvisionRequest(BaseModel):
+    provider: str
+    resource: dict
+    tenant: Optional[str] = None
+
+
+class TenantCreateRequest(BaseModel):
+    name: str
+    metadata: dict = {}
+
+
+class TenantStateRequest(BaseModel):
+    enabled: bool
+
+
+class RbacDecisionRequest(BaseModel):
+    resource: str
+    action: str
+    metadata: dict = {}
+
+
+class RetentionRequest(BaseModel):
+    retention_days: float
 
 
 @app.get('/api/resources')
@@ -1138,6 +1173,201 @@ def cost_proof_case_studies(
     principal: Principal = Depends(require_permission('resources:read')),
 ):
     return cost_proof.case_studies(principal.tenant)
+
+
+# ---------------------------------------------------------------------------
+# Phase 15 — enterprise identity and persistence
+# ---------------------------------------------------------------------------
+
+@app.get('/api/identity/providers')
+def identity_providers(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return identity.provider_plan()
+    except identity.IdentityError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.post('/api/identity/verify')
+def identity_verify(
+    body: IdentityVerifyRequest,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return identity.verify_token(body.provider, body.token)
+    except identity.IdentityError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.post('/api/identity/scim/provision')
+def identity_scim_provision(
+    body: ScimProvisionRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('tenant:read')),
+):
+    try:
+        result = identity.provision_scim(body.provider, body.resource, body.tenant)
+    except identity.IdentityError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'identity_provisioned', 'identity',
+        {'id': result['id'], 'tenant': result['tenant'], 'role': result['role']}, request,
+    )
+    return result
+
+
+@app.get('/api/identity/users')
+def identity_users(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return identity.users(principal.tenant)
+    except identity.IdentityError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/postgres/migration-plan')
+def postgres_migration_plan(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return postgres.migration_plan()
+    except postgres.PostgresError as exc:
+        raise HTTPException(500, str(exc))
+
+
+@app.post('/api/postgres/migration/verify')
+def postgres_migration_verify(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return postgres.verify_sql()
+    except postgres.PostgresError as exc:
+        raise HTTPException(500, str(exc))
+
+
+@app.get('/api/persistence/status')
+def persistence_status(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return persistence.status({
+        'identity': identity.store,
+        'tenants': tenants.store,
+        'cost_proof': cost_proof._store,
+    })
+
+
+@app.get('/api/tenants')
+def tenant_list(
+    principal: Principal = Depends(require_permission('tenant:read')),
+):
+    return tenants.tenants()
+
+
+@app.post('/api/tenants')
+def tenant_create(
+    body: TenantCreateRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('tenant:read')),
+):
+    try:
+        record = tenants.create(body.name, body.metadata)
+    except tenants.TenantError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'tenant_created', 'tenant', {'tenant': record['name']}, request,
+    )
+    return record
+
+
+@app.post('/api/tenants/{name}/state')
+def tenant_state(
+    name: str,
+    body: TenantStateRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('tenant:read')),
+):
+    try:
+        record = tenants.set_state(name, body.enabled)
+    except tenants.TenantError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'tenant_state_changed', 'tenant',
+        {'tenant': record['name'], 'status': record['status']}, request,
+    )
+    return record
+
+
+@app.get('/api/tenants/{name}/export')
+def tenant_export(
+    name: str,
+    principal: Principal = Depends(require_permission('tenant:read')),
+):
+    try:
+        return tenants.archive_export(name)
+    except tenants.TenantError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.delete('/api/tenants/{name}')
+def tenant_delete(
+    name: str,
+    request: Request,
+    confirm: bool = False,
+    principal: Principal = Depends(require_permission('tenant:read')),
+):
+    try:
+        result = tenants.delete(name, confirm=confirm)
+    except tenants.TenantError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'tenant_deleted', 'tenant',
+        {'tenant': result['tenant'], 'export_hash': result['export']['content_hash']}, request,
+    )
+    return result
+
+
+@app.get('/api/rbac/policies')
+def rbac_policies(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return rbac.policies()
+
+
+@app.post('/api/rbac/decisions')
+def rbac_decision(
+    body: RbacDecisionRequest,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    return rbac.decision(principal, body.resource, body.action, body.metadata)
+
+
+@app.post('/api/cost-proof/export')
+def cost_proof_export(
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        return cost_proof.export_bundle(principal.tenant)
+    except cost_proof.CostProofError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.post('/api/cost-proof/retention')
+def cost_proof_retention(
+    body: RetentionRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    try:
+        result = cost_proof.apply_retention(principal.tenant, body.retention_days)
+    except cost_proof.CostProofError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'cost_proof_retention_applied', 'cost-proof',
+        {'tenant': result['tenant'], 'removed': result['removed']}, request,
+    )
+    return result
 
 
 def _not_found_error(exc: Exception) -> bool:

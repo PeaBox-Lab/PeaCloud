@@ -1,6 +1,6 @@
-# Deployment Guide — v0.32.0
+# Deployment Guide — v0.33.0
 
-> The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`migrations/`, `deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. This file is the current guide.
+> The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. `migrations/001_init.sql` is a new offline Phase 15 scaffold, not the historical runtime database layer. This file is the current guide.
 
 ## Developer preview (local/private)
 
@@ -14,7 +14,7 @@ Compose starts Redis, API, workers and the Vite GUI. `PEACLOUD_DEV_MODE=true` is
 ## Hardened single-host deployment
 
 1. Set `PEACLOUD_DEV_MODE=false` and a strong `PEACLOUD_JWT_SECRET`.
-2. Provide signed JWTs with `sub`, `role`, `tenant`, `exp` to clients.
+2. Provide signed local JWTs with `sub`, `role`, `tenant`, `exp`, or federated JWTs with an `idp` claim naming a configured provider. Pin issuer/audience and keep group/tenant mappings explicit; PeaCloud contacts no IdP and parses no raw SAML XML.
 3. Run Redis with persistence enabled; point API and workers at the same `PEACLOUD_REDIS_URL`.
 4. Terminate TLS at a reverse proxy; restrict `/api/metrics` and `/api/audit` at the network edge in addition to role checks.
 5. Build the frontend for production: `cd frontend && npm ci && npm run build`, then serve `frontend/dist` with any static server proxying `/api` to the API.
@@ -98,7 +98,7 @@ This is the first phase that permits real provider writes, and only under every 
 - **Protect the approval secret:** `PEACLOUD_APPROVAL_SECRET` signs apply approval tokens; keep one stable value across all API workers, restrict access and never log it. Rotating it invalidates outstanding tokens and deployment-local attestations.
 - **Use idempotency keys and run one worker:** pass `context.idempotency_key` on plan creation (`apply-plan --context '{"idempotency_key":"..."}'`). The record is in-process only, not HA-safe and does not guarantee cloud-side dedupe; real cloud APIs may still have side effects. Do not run multiple workers against the same scope until HA-safe idempotency exists. Rollback is best-effort inverse actions (`start` ↔ `stop`), and tag rollback needs prior tags supplied by the caller.
 - **Audit and records:** every apply continues into the hash-chained audit trail (`PEACLOUD_AUDIT_CHAIN_FILE` for durability, `pea audit-chain-verify` in CI). `GET /api/provider-apply/records` returns redacted local records and `POST /api/provider-apply/records/clear` clears records plus in-process idempotency entries (test/ops helper); restrict both paths and protect any exported records.
-- **Retained gaps:** no hosted BYOC, signed software releases/SBOM signing, SOC2, real LLM/RAG, SSO/SAML/SCIM, HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence; Phase 10 scheduling remains opt-in, Phase 11 stays heuristic/read-only and Phase 12 signatures stay bundle-only.
+- **Retained gaps:** no hosted BYOC, signed software releases/SBOM signing, SOC2, real LLM/RAG, native SSO/SAML/SCIM integration, HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence; Phase 10 scheduling remains opt-in, Phase 11 stays heuristic/read-only, Phase 12 signatures stay bundle-only and Phase 15 maps already-verified claims without replacing an IdP.
 
 ## Cost proof and CI cost gates (Phase 14 core preview)
 
@@ -107,13 +107,22 @@ This is the first phase that permits real provider writes, and only under every 
 - **Run the gate explicitly:** `python -m pea --role operator --tenant demo cost-reconcile --file <real-export> --format csv --source-name <billing-account> --period-start <start> --period-end <end> --cost-basis billed --max-variance <threshold>`. Exit codes: `0` pass, `2` gate failure, `1` transport/input error. The examples in `examples/ci-cost-gate/` (GitHub Actions, GitLab CI) are **examples only**, contain no cost figures and require a real FOCUS export mounted or downloaded by the runner (`FOCUS_EXPORT`). Do not commit exports or treat a passing gate as production-readiness evidence.
 - **Retain reports and evidence:** every cost-proof action enters the existing hash-chained audit trail (`PEACLOUD_AUDIT_CHAIN_FILE` for durability, `pea audit-chain-verify` in CI), and `GET /api/evidence/pack` / `pea evidence-pack` now includes a `cost_proof` section with reconciliations, previews and case studies. Store exported packs and any report copies with restrictive permissions and a documented retention period; packs contain no secrets.
 - **Plan-only handoffs:** `rightsizing-accept` creates an AWS tag plan (`peacloud:rightsizing=accepted`) without approval or execution; resize/delete stay unsupported. `preview-plan` allows only Phase 13-supported actions with `peacloud:preview=true`, `peacloud:owner=<name>`, a positive monthly cap and `ttl_seconds <= 600`. `preview-verify` uses operator-supplied observed states: teardown means stopped/terminated/deleted/absent, not proven destruction, and `delivered_in_time` is wall-clock time since plan creation, not measured provider delivery time. No real environment is provisioned or destroyed.
-- **Restart behavior:** cost-proof reconciliation, preview and case-study stores are in-memory and process-local, so reports and case studies are lost when the process restarts. Preserve the export and evidence-pack output outside PeaCloud if reproducibility across restarts matters. Savings stay `unclaimed` unless an operator supplies a separately verified figure tied to a real reconciliation.
+- **Restart behavior:** cost-proof reconciliation, preview and case-study stores are process-local by default, so reports and case studies are lost when the process restarts. Set `PEACLOUD_COST_PROOF_FILE` for atomic tenant-keyed JSON persistence with restrictive permissions and a tested restore. This is not a database or multi-process locking. Preserve the export and evidence-pack output outside PeaCloud if reproducibility matters. Savings stay `unclaimed` unless an operator supplies a separately verified figure tied to a real reconciliation.
+
+## Enterprise identity and persistence (Phase 15 core preview)
+
+- **Configure providers deliberately:** `PEACLOUD_IDENTITY_PROVIDERS` is an optional JSON list. `oidc`/`saml` providers verify signed JWTs already exchanged by your IdP/gateway; issuer/audience are checked when configured. `scim` providers normalize operator-supplied User resources. Keep secrets in your secret manager; provider plans are redacted (`has_secret`/`has_public_key` only). `GET /api/identity/providers` (`pea identity-providers`) is read-only.
+- **Map claims explicitly:** `tenant_map` and `group_role_map` are operator-supplied; highest mapped role wins and unmapped identities are denied unless `default_role` is set. Federated tokens carry `idp`; local JWTs and opt-in dev headers keep their existing behavior. Keep `PEACLOUD_DEV_MODE=true` for local/private use only.
+- **Protect optional files:** `PEACLOUD_IDENTITY_FILE`, `PEACLOUD_TENANT_FILE` and `PEACLOUD_COST_PROOF_FILE` default to process-local memory. When set, place them on restricted, backed-up storage with a restore test; there is no cross-process locking. `GET /api/persistence-status` reports paths without values.
+- **Tenant lifecycle:** lifecycle/provisioning endpoints require `tenant:read` (admin). Disabled/deleted tenants are rejected at authentication; unknown tenants stay active. `tenant-export` archives a deterministic export; `tenant-delete` requires `confirm=true`, archives first, clears local identity/cost-proof state and retains the append-only audit chain. Review these events with `pea audit-chain-verify` in CI.
+- **RBAC decisions:** `GET /api/rbac/policies` and `POST /api/rbac/decisions` expose deterministic view/share/bundle/tenant decisions for inspection. They do not replace route-level `require_permission` dependencies.
+- **Offline database scaffold:** run `python scripts/migrate_postgres.py --verify` (or `POST /api/postgres/migration/verify`) in CI to check tenant columns, RLS policies and checksum. PeaCloud opens no database connection. `--apply` requires an explicit DSN, `--confirm-copy` and local `psycopg`; test on a copy of live data first. Runtime storage remains Redis, in-memory and optional JSON files. There is no silent production migration, hosted BYOC, native IdP integration, signed release, SOC2 or production-readiness claim.
 
 ## Known gaps before internet exposure
 
 - The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
 - Rate-limit counters are process-local; use shared Redis counters for multi-replica deployments.
-- No SSO/SAML/SCIM or external secret manager integration yet. Quota policies are config-only (`PEACLOUD_QUOTAS`).
+- No native SSO/SAML/SCIM IdP integration or external secret manager integration yet. Phase 15 maps claims already verified by an IdP/gateway but fetches no discovery documents and contacts no SCIM endpoint. Quota policies are config-only (`PEACLOUD_QUOTAS`).
 - The built-in apply adapters have no side effects: `dry-run` has no effects, `local-log` records locally only and `provider-stub` refuses. Phase 13 `provider-*` adapters can make narrow real writes only behind the full gate chain; self-service execution still cannot apply to a provider.
 - No hosted BYOC tier or MSP operations; those deployment modes are templates only. No high-availability (HA) topology is defined.
 - No real LLM/RAG over org documents; agent answers and proposals are deterministic/offline.
@@ -124,7 +133,7 @@ This is the first phase that permits real provider writes, and only under every 
 - No public-key-signed webhook or release signing; alert webhooks use deployment-local HMAC with a shared secret and allowlisted URLs.
 - No compliance certification or autonomous operations: opt-in schedules do not make this a continuous monitoring or SOC2-ready system.
 - No credentialed multi-account/project expansion or authoritative topology: Phase 11 ships an explicit source registry, a read-only plan and heuristic metadata-derived relationships only.
-- No public or hosted view-sharing service and no external identity integration (SSO/SAML/SCIM): sharing is tenant-scoped and role-gated, with mutations requiring `job:create`.
+- No public or hosted view-sharing service and no native external identity integration (SSO/SAML/SCIM): sharing is tenant-scoped and role-gated with mutations requiring `job:create`; Phase 15 accepts operator-configured claims but is not an IdP.
 - No continuous monitoring from discovery or relationship features: they derive or describe state on demand and make no provider calls, writes or automatic refresh.
 - No third-party endorsement, certificate/CA, SOC2 certification or production-readiness evidence from bundle signatures; Ed25519 signatures cover policy bundles only and use locally managed keys, with public keys published by kid/fingerprint only.
 - No automatic policy monitoring or embedded engine: external engines are opt-in, disabled by default and contacted only on explicit evaluation; the only egress is an allowlisted endpoint (https any host, http only localhost/127.0.0.1), and all Phase 12 code makes no provider writes.
@@ -132,6 +141,7 @@ This is the first phase that permits real provider writes, and only under every 
 - No credentialed multi-account/project expansion into live scopes, authoritative topology, instantaneous IAM revocation detection or autonomous operations: Phase 13 credential plans are read-only and apply is explicit and narrowly gated.
 - No multi-worker HA-safe provider idempotency: idempotency is an in-process record by `context.idempotency_key`, not cloud-side dedupe, and real APIs may still have side effects; rollback is best-effort inverse actions only.
 - No bundled FOCUS export, provider-console proof or invented savings: reconciliation depends on a real operator-supplied export and expected values, and savings remain `unclaimed` unless separately verified by the operator.
-- No durable cost-proof persistence, automatic provider state verification or live preview provisioning/teardown: reports are process-local, preview verification uses operator-supplied observed states, and `delivered_in_time` is wall-clock time since plan creation, not measured provider delivery time. Cost-proof HMAC is deployment-local, not a signed software release or SOC2 evidence.
+- No database-backed cost-proof persistence, automatic provider state verification or live preview provisioning/teardown: reports are process-local by default with opt-in single-process JSON files, preview verification uses operator-supplied observed states, and `delivered_in_time` is wall-clock time since plan creation, not measured provider delivery time. Cost-proof HMAC is deployment-local, not a signed software release or SOC2 evidence.
+- No runtime database-enforced tenant isolation: `migrations/001_init.sql` is offline scaffolding that PeaCloud never applies; an operator must test on a copy of live data before any self-hosted apply. No hosted BYOC or silent production migration exists.
 
 Track these in [`docs/product/ROADMAP.md`](../product/ROADMAP.md).

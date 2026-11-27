@@ -1,4 +1,4 @@
-# Technical Guide — v0.32.0
+# Technical Guide — v0.33.0
 
 ## Components
 
@@ -45,13 +45,20 @@
 | Policy engines | Opt-in external OPA/Cedar/Custodian adapters, URL allowlist, bounded responses, normalized findings | `app/policy_engines.py` |
 | Provider apply | Guarded credentialed adapters, explicit capability matrix, read-only credential plan, redacted local records and in-process idempotency | `app/provider_apply.py` |
 | Cost proof | Operator-supplied FOCUS reconciliation, plan-only rightsizing/preview handoffs, observed-state delivery proof and reproducible case studies | `app/cost_proof.py` |
+| Identity | Explicit provider claim verification, group/tenant mapping, SCIM-like provisioning records | `app/identity.py` |
+| Persistence | Tenant-keyed opt-in JSON documents with atomic writes and deterministic exports | `app/persistence.py` |
+| Postgres scaffold | Offline migration checksum, table/RLS/policy static verification — no database connection | `app/postgres.py`, `migrations/001_init.sql`, `scripts/migrate_postgres.py` |
+| Tenants | Lifecycle records, authentication gate, export archive and confirm-only delete | `app/tenants.py` |
+| RBAC policy | Centralized deterministic view/share/bundle/tenant decision catalog | `app/rbac.py` |
 
 ## Configuration
 
 All settings are environment-driven; see `.env.example`.
 
 - `PEACLOUD_DEV_MODE`: when `true`, explicit `X-Role`/`X-Tenant` headers are accepted. Never enable on a public endpoint.
-- `PEACLOUD_JWT_SECRET` / `PEACLOUD_JWT_ALGORITHM`: required in production mode.
+- `PEACLOUD_JWT_SECRET` / `PEACLOUD_JWT_ALGORITHM`: required in production mode for local JWTs.
+- `PEACLOUD_IDENTITY_PROVIDERS`: optional JSON list of explicit `oidc`/`saml`/`scim` provider mappings. Federated tokens carry `idp`; group/tenant mappings are never inferred.
+- `PEACLOUD_IDENTITY_FILE`, `PEACLOUD_TENANT_FILE`, `PEACLOUD_COST_PROOF_FILE`: optional atomic JSON persistence paths; unset means process-local memory.
 - `PEACLOUD_REDIS_URL`: shared queue between API and workers. In-memory fallback is single-process only.
 - `PEACLOUD_RATE_LIMIT_PER_MINUTE`: default 100.
 - `WORKER_COUNT`: worker thread pool size.
@@ -122,14 +129,26 @@ A real write requires every gate: an existing apply approval token (HMAC with th
 
 ## Cost proof execution model (Phase 14)
 
-`app/cost_proof.py` is offline and in-process: no cloud API, network call or credential access. It exposes `CostProofError`, `parse_focus`, `reconcile_focus`, `reconciliations`, `get_reconciliation`, `accept_rightsizing`, `plan_preview`, `verify_preview`, `previews`, `build_case_study`, `case_studies`, `evidence_snapshot` and `reset`. All stores are tenant-scoped, in-memory and process-local (`reset()` clears them for tests); reports are lost on restart.
+`app/cost_proof.py` is offline and in-process: no cloud API, network call or credential access. It exposes `CostProofError`, `parse_focus`, `reconcile_focus`, `reconciliations`, `get_reconciliation`, `accept_rightsizing`, `plan_preview`, `verify_preview`, `previews`, `build_case_study`, `case_studies`, `evidence_snapshot`, `export_bundle`, `apply_retention`, `purge` and `reset`. Stores are tenant-scoped and process-local by default; setting `PEACLOUD_COST_PROOF_FILE` loads and atomically writes a tenant-keyed JSON document. `reset()` clears memory and removes the configured file for tests. Shape and arithmetic are unchanged from Phase 14.
 
 - **FOCUS reconciliation:** `parse_focus` accepts only caller-supplied lists of FOCUS-like mappings with a recognized cost column (at least one row, at most 100,000). `reconcile_focus` requires `source.period_start` and `source.period_end` as ISO dates (`YYYY-MM-DD`), checks `period_end >= period_start`, and prorates monthly expected values linearly over the period using `days / 30`. `cost_basis` is `billed` or `effective`. Normalized rows are grouped by resource id (falling back to service); mixed currencies are rejected and a declared `source.currency` must match the detected currency. Default expected values come from the local rightsizing rate card, explicitly illustrative and **not** a cloud price list; an operator-supplied `expected` map is accepted and labeled `operator-supplied`. The gate fails when `abs(total variance pct) > threshold_pct` **or** export resources have no expected value. Reports record `source.content_sha256`, proration details, groups, totals, gate reasons and a SHA-256 `content_hash`; with `PEACLOUD_APPROVAL_SECRET` configured they also carry a deployment-local HMAC integrity hint, not a signed software release.
 - **Rightsizing acceptance:** `accept_rightsizing` looks up an existing recommendation, requires AWS and `idempotency_key`, and calls the existing `create_plan` with one `tag_resource` step carrying `peacloud:rightsizing=accepted` plus `peacloud:recommendation`. It creates a plan only: it never issues an approval token, executes, stops, resizes or deletes. Resize/delete remain unsupported by the Phase 13 capability matrix.
 - **Preview plan:** `plan_preview` accepts only actions supported by the Phase 13 capability matrix for the named provider, requires tags `peacloud:preview=true` and `peacloud:owner=<name>` on every resource, a positive `max_monthly_usd`, an idempotency key and `1 <= ttl_seconds <= 600`. It returns a guarded apply plan plus a proof record with a 600-second budget; no environment is provisioned.
 - **Preview verification:** `verify_preview` takes operator-supplied `observed_states` for every planned resource. Teardown states are `stopped`/`terminated`/`deleted`/`absent` and mean observed stopped or absent, **not** proven destruction. `delivered_in_time` is elapsed wall-clock time from plan creation to verification, not measured provider delivery time. The proof records `duration_seconds`, `passed`, status and evidence hash.
 - **Case studies:** `build_case_study` requires an existing stored reconciliation (`reconciliation_id`) and at least one assumption; it copies the report's source, cost basis, expected source and totals. `savings_claim_status` is `unclaimed` unless an operator supplies a separately verified `verified_savings_usd`. No export, savings figure or provider-console proof is bundled and no numbers are invented.
-- **Audit and evidence:** all seven cost-proof API actions enter the existing hash-chained audit trail with redacted details. `evidence_snapshot` supplies a detached `cost_proof` section for `peacloud-evidence-pack-v1`; packs include no secrets. HMAC is deployment-local and is not certification, a signed release or production readiness. No automatic monitoring, real LLM/RAG, hosted BYOC, SSO/SAML/SCIM, durable cost-proof persistence or automatic provider state verification is implemented.
+- **Audit and evidence:** all seven cost-proof API actions enter the existing hash-chained audit trail with redacted details. `evidence_snapshot` supplies a detached `cost_proof` section for `peacloud-evidence-pack-v1`; packs include no secrets. HMAC is deployment-local and is not certification, a signed release or production readiness. No automatic monitoring, real LLM/RAG, hosted BYOC, full IdP interoperability certification or automatic provider state verification is implemented. Phase 15 adds opt-in persistence, explicit export/retention and claim mapping without changing the cost gate.
+
+## Enterprise identity and persistence execution model (Phase 15)
+
+`app/auth.py` still owns the `Principal(subject, role, tenant, permissions)` shape. In dev mode it requires explicit `X-Role`/`X-Tenant` headers. In production mode it first checks for a federated token: a JWT with an `idp` claim naming a configured provider is verified with that provider's algorithm/key and issuer/audience, then mapped to tenant/role via operator-supplied rules. Tokens without `idp` keep the existing local-JWT path. Every principal now passes through `tenants.ensure_active`; unknown tenants remain active for backward compatibility, while explicitly disabled or deleted tenants receive `403`.
+
+`app/identity.py` never fetches discovery documents, parses raw SAML XML or calls a SCIM endpoint. `oidc`/`saml` providers consume signed JWTs already exchanged by the operator's IdP/gateway; `scim` providers normalize operator-supplied User resources, redact secret-like fields and persist only to the mapped tenant. Highest mapped group role wins; unmapped groups fall back to `default_role` or are denied. `provider_plan()` exposes only booleans and mappings, never keys or secrets.
+
+`app/persistence.py` provides a tenant-keyed JSON document store with `FORMAT='peacloud-json-state-v1'`. A missing or corrupt file starts empty rather than crashing the service; writes use a temp file plus `os.replace`. The same layer backs identity users (`PEACLOUD_IDENTITY_FILE`), tenant lifecycle records/exports (`PEACLOUD_TENANT_FILE`) and cost-proof records (`PEACLOUD_COST_PROOF_FILE`). With no path configured, behavior is identical to earlier phases: in-memory only.
+
+`app/tenants.py` archives a deterministic export before delete, requires `confirm=true`, clears local identity/cost-proof state and retains the append-only audit chain. Export hashes exclude call-time fields (`exported_at`, nested `generated_at`) so repeated exports of unchanged state hash identically. `app/rbac.py` centralizes view/share/bundle/tenant decision rules for inspection and tests; route-level `require_permission(...)` dependencies remain authoritative.
+
+`migrations/001_init.sql` plus `app/postgres.py` and `scripts/migrate_postgres.py` are offline scaffolding: tenant-keyed tables with `ROW LEVEL SECURITY` and `current_setting('peacloud.tenant', true)` policies for jobs, audit, snapshots, cost proof and identity. The API only returns the migration plan/checksum and static verification. PeaCloud does not import a Postgres driver, open a connection or apply the SQL. A guarded operator `--apply` refuses without an explicit DSN, `--confirm-copy` and locally installed `psycopg`; operators must test on a copy of live data. Runtime storage remains Redis, in-memory and the optional JSON files above. This is self-hostable scaffolding, not hosted BYOC or a durable runtime queue replacement.
 
 ## Drift and ownership execution model
 

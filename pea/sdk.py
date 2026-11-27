@@ -680,3 +680,75 @@ class PeaCloudClient:
 
     def case_studies(self) -> List[Dict[str, Any]]:
         return self._request('GET', 'cost-proof/case-studies')
+
+    def identity_providers(self) -> Dict[str, Any]:
+        return self._request('GET', 'identity/providers')
+
+    def identity_verify(self, provider: str, token: str) -> Dict[str, Any]:
+        return self._request('POST', 'identity/verify', json_body={
+            'provider': provider,
+            'token': token,
+        })
+
+    def provision_scim(
+        self, provider: str, resource: Dict[str, Any], tenant: Optional[str] = None
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {'provider': provider, 'resource': resource}
+        if tenant is not None:
+            body['tenant'] = tenant
+        return self._request('POST', 'identity/scim/provision', json_body=body)
+
+    def identity_users(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'identity/users')
+
+    def postgres_migration_plan(self) -> Dict[str, Any]:
+        return self._request('GET', 'postgres/migration-plan')
+
+    def verify_postgres_migration(self) -> Dict[str, Any]:
+        return self._request('POST', 'postgres/migration/verify', json_body={})
+
+    def persistence_status(self) -> Dict[str, Any]:
+        return self._request('GET', 'persistence/status')
+
+    def tenants(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'tenants')
+
+    def create_tenant(
+        self, name: str, metadata: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        return self._request('POST', 'tenants', json_body={
+            'name': name,
+            'metadata': metadata or {},
+        })
+
+    def set_tenant_state(self, name: str, enabled: bool) -> Dict[str, Any]:
+        return self._request('POST', f'tenants/{name}/state', json_body={
+            'enabled': enabled,
+        })
+
+    def export_tenant(self, name: str) -> Dict[str, Any]:
+        return self._request('GET', f'tenants/{name}/export')
+
+    def delete_tenant(self, name: str, confirm: bool = False) -> Dict[str, Any]:
+        suffix = '?confirm=true' if confirm else ''
+        return self._request('DELETE', f'tenants/{name}{suffix}')
+
+    def rbac_policies(self) -> Dict[str, Any]:
+        return self._request('GET', 'rbac/policies')
+
+    def rbac_decision(
+        self, resource: str, action: str, metadata: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        return self._request('POST', 'rbac/decisions', json_body={
+            'resource': resource,
+            'action': action,
+            'metadata': metadata or {},
+        })
+
+    def export_cost_proof(self) -> Dict[str, Any]:
+        return self._request('POST', 'cost-proof/export', json_body={})
+
+    def apply_cost_proof_retention(self, retention_days: float) -> Dict[str, Any]:
+        return self._request('POST', 'cost-proof/retention', json_body={
+            'retention_days': retention_days,
+        })

@@ -1,4 +1,4 @@
-# PeaCloud API reference — v0.32.0
+# PeaCloud API reference — v0.33.0
 
 The machine-readable schema is [`openapi.json`](openapi.json). Regenerate it with:
 
@@ -21,7 +21,8 @@ Every endpoint except `/api/health` requires a permission. Two modes:
 | Mode | Header |
 |---|---|
 | Developer preview (`PEACLOUD_DEV_MODE=true`) | `X-Role: operator` and `X-Tenant: demo` — both headers are required, there are no defaults |
-| Production | `Authorization: Bearer <jwt>` with claims `sub`, `role`, `tenant`, `exp` |
+| Production (local JWT) | `Authorization: Bearer <jwt>` with claims `sub`, `role`, `tenant`, `exp` |
+| Production (federated) | `Authorization: Bearer <jwt>` with an `idp` claim; the named provider verifies the signature/issuer/audience and maps explicit tenant and group claims |
 
 Roles: `viewer`, `operator`, `auditor`, `admin`. See [`../security/SECURITY_MODEL.md`](../security/SECURITY_MODEL.md) for the permission matrix.
 
@@ -169,6 +170,22 @@ curl -H "Authorization: Bearer $PEACLOUD_TOKEN" \
 | POST | `/api/cost-proof/preview/verify` | `job:create` | Verify preview timing and operator-observed teardown states |
 | POST | `/api/cost-proof/case-study` | `job:create` | Publish a case study from a real reconciliation plus assumptions |
 | GET | `/api/cost-proof/case-studies` | `resources:read` | List tenant case studies |
+| POST | `/api/cost-proof/export` | `resources:read` | Export and hash all tenant cost-proof records |
+| POST | `/api/cost-proof/retention` | `job:create` | Apply explicit age-based retention to tenant cost-proof records |
+| GET | `/api/identity/providers` | `resources:read` | Redacted view of operator-configured identity providers |
+| POST | `/api/identity/verify` | `resources:read` | Verify a federated token and return the mapped identity |
+| POST | `/api/identity/scim/provision` | `tenant:read` | Provision an operator-supplied SCIM-like user record |
+| GET | `/api/identity/users` | `resources:read` | List provisioned users for the authenticated tenant |
+| GET | `/api/postgres/migration-plan` | `resources:read` | Offline migration plan, checksum and static verification result |
+| POST | `/api/postgres/migration/verify` | `resources:read` | Statically verify tenant columns, RLS and policies |
+| GET | `/api/persistence/status` | `resources:read` | Report configured optional persistence paths (no secret values) |
+| GET | `/api/tenants` | `tenant:read` | List tenant lifecycle records |
+| POST | `/api/tenants` | `tenant:read` | Create a tenant lifecycle record |
+| POST | `/api/tenants/{name}/state` | `tenant:read` | Enable or disable a tenant (disabled tenants are rejected at authentication) |
+| GET | `/api/tenants/{name}/export` | `tenant:read` | Build and archive a deterministic tenant export |
+| DELETE | `/api/tenants/{name}` | `tenant:read` | Delete a tenant with `confirm=true` after archiving an export |
+| GET | `/api/rbac/policies` | `resources:read` | Centralized view/share/bundle decision policy catalog |
+| POST | `/api/rbac/decisions` | `resources:read` | Evaluate a deterministic allow/deny decision for the current principal |
 
 ### Credentialed guarded apply flow (Phase 13 core preview)
 
@@ -190,13 +207,26 @@ CLI equivalents: `provider-capabilities`, `provider-plan`, `provider-adapters-re
 Offline, tenant-scoped and based only on operator input: no FOCUS export, savings figure or provider-console proof is bundled. Costs come from the supplied rows; no costs or savings are invented.
 
 1. **Supply real FOCUS rows with a period → reconcile.** `POST /api/cost-proof/reconcile` (`resources:read`) takes `{"rows": [...], "source": {"name": "...", "period_start": "YYYY-MM-DD", "period_end": "YYYY-MM-DD", "currency": "USD"}, "cost_basis": "billed", "threshold_pct": THRESHOLD, "expected": {...}}`. `source.period_start` and `source.period_end` are required ISO dates; monthly expected values are linearly prorated over the export period on a documented 30-day basis. Mixed currencies are rejected and a declared `source.currency` must match the detected currency. `expected` is optional: omitting it uses the local rightsizing rate card (illustrative, **not** a cloud price list), while supplying it labels the values `operator-supplied`. `cost_basis` is `billed` (default) or `effective`. The response includes `source.content_sha256`, `period`, `expected.source`, `groups`, `totals`, `gate` and `evidence`. The gate fails when total variance is above `threshold_pct` **or** export resources have no expected value (`gate.reasons`, `gate.unmatched_resources`).
-2. **Inspect the gate, hash and report.** `GET /api/cost-proof/reconciliations` (`resources:read`) lists tenant reports. Each report has a SHA-256 `content_hash`; with `PEACLOUD_APPROVAL_SECRET` configured it also has a deployment-local HMAC `attestation` (integrity hint, **not** a signed software release). Reports are in-memory and process-local.
+2. **Inspect the gate, hash and report.** `GET /api/cost-proof/reconciliations` (`resources:read`) lists tenant reports. Each report has a SHA-256 `content_hash`; with `PEACLOUD_APPROVAL_SECRET` configured it also has a deployment-local HMAC `attestation` (integrity hint, **not** a signed software release). Reports are process-local by default; Phase 15 adds optional `PEACLOUD_COST_PROOF_FILE` persistence, `POST /api/cost-proof/export` and explicit age-based `POST /api/cost-proof/retention`. No background cleanup runs.
 3. **Publish a case study with assumptions.** `POST /api/cost-proof/case-study` (`job:create`) takes `{"reconciliation_id": "...", "assumptions": ["..."], "verified_savings_usd": null}`. It requires an existing real reconciliation report and at least one assumption. Savings are `unclaimed` unless an operator supplies a separately verified figure; `GET /api/cost-proof/case-studies` lists tenant studies. See [`../product/COST_CASE_STUDY.md`](../product/COST_CASE_STUDY.md).
 4. **Optional rightsizing acceptance plan.** `POST /api/cost-proof/rightsizing/accept` (`job:create`) takes `{"recommendation_id": "...", "idempotency_key": "..."}` for an AWS recommendation. It creates a change plan carrying the `peacloud:rightsizing=accepted` tag; it never approves or executes, and never stops, resizes or deletes. Resize/delete remain unsupported by the Phase 13 capability matrix. Approval and guarded apply, if wanted, are separate existing apply-API steps.
 5. **Preview plan → verify.** `POST /api/cost-proof/preview/plan` (`job:create`) takes `{"name": "...", "resources": [...], "idempotency_key": "...", "max_monthly_usd": CAP, "ttl_seconds": SECONDS}` (positive budget, `ttl_seconds <= 600`). Each resource needs a Phase 13-supported action/provider and tags `peacloud:preview=true` and `peacloud:owner=<name>`. `POST /api/cost-proof/preview/verify` (`job:create`) takes `{"proof_id": "...", "observed_states": {"resource-id": "state"}}` for every planned resource. Teardown means `stopped`/`terminated`/`deleted`/`absent`, **not** proven destruction; `delivered_in_time` is elapsed wall-clock time from plan creation to verification, not measured provider delivery time. No real environment is provisioned or destroyed.
 6. **Audit and evidence.** Every cost-proof action enters the existing hash-chained audit trail (`GET /api/audit/chain`) and `GET /api/evidence/pack` includes a `cost_proof` section with reconciliations, previews and case studies. HMAC attestation is deployment-local, not a certification or signed release; packs contain no secrets.
 
 CLI equivalents: `cost-reconcile --file <real-export> --format csv|json|auto --source-name NAME --period-start YYYY-MM-DD --period-end YYYY-MM-DD --cost-basis billed|effective --max-variance THRESHOLD`, `cost-reconciliations`, `rightsizing-accept RECOMMENDATION_ID --idempotency-key KEY`, `preview-plan NAME --resources JSON --idempotency-key KEY --max-monthly-usd CAP --ttl SECONDS`, `preview-verify PROOF_ID --states JSON`, `case-study-publish RECONCILIATION_ID --assumptions JSON [--savings VALUE]` and `case-studies`. `cost-reconcile` exits `0` on a passing gate, `2` on gate failure and `1` on transport/input error. Python SDK methods: `reconcile_focus`, `reconciliations`, `accept_rightsizing`, `plan_preview`, `verify_preview`, `publish_case_study` and `case_studies`; TypeScript SDK methods `reconcileFocus`, `costReconciliations`, `acceptRightsizing`, `planPreview`, `verifyPreview`, `publishCaseStudy` and `costCaseStudies`, plus Cost-page panels, mirror them. CI examples under `examples/ci-cost-gate/` are examples only, contain no cost figures and require a real FOCUS export supplied by the runner.
+
+### Enterprise identity and persistence flow (Phase 15 core preview)
+
+This phase maps identity claims into the existing RBAC model; it does not contact an IdP, parse raw SAML XML, provision through a live SCIM endpoint or claim hosted BYOC.
+
+1. **Configure providers.** `PEACLOUD_IDENTITY_PROVIDERS` is a JSON list. `oidc`/`saml` providers verify a signed JWT supplied by your IdP/gateway; `scim` providers normalize operator-supplied User resources. Keys and secrets come from your secret manager, never from a bundled fixture. `GET /api/identity/providers` is redacted (`has_secret`/`has_public_key`, never values).
+2. **Map groups and tenants explicitly.** `group_role_map` maps named groups to `viewer`/`operator`/`auditor`/`admin` (highest mapped role wins), `tenant_map` maps external tenant values to local tenants, and `default_role` is used only when no group matches. A token carries `idp`, `sub`, `exp` and the configured tenant/group claims. `POST /api/identity/verify` returns the mapped result; the same mapping is applied transparently by the auth dependency when `PEACLOUD_DEV_MODE=false`.
+3. **Provision records.** `POST /api/identity/scim/provision` (`tenant:read`) accepts an operator-supplied SCIM-like User, redacts secret-like fields before storage and writes only to the mapped tenant. `GET /api/identity/users` is tenant-scoped; unknown tenants see an empty list. Dev headers remain opt-in via `PEACLOUD_DEV_MODE`.
+4. **Persist explicitly.** All Phase 15 stores are process-local unless `PEACLOUD_IDENTITY_FILE`, `PEACLOUD_TENANT_FILE` or `PEACLOUD_COST_PROOF_FILE` is set. Writes are atomic JSON documents keyed by tenant; `GET /api/persistence/status` reports paths without exposing values. Cost-proof export and retention are explicit, audited actions.
+5. **Lifecycle and RBAC.** Tenant disable is rejected at authentication (`403`); delete requires `confirm=true`, archives a deterministic export first, clears local identity/cost-proof state and retains the append-only audit chain. Tenant lifecycle/provisioning endpoints require `tenant:read` (admin). `GET /api/rbac/policies` and `POST /api/rbac/decisions` expose the same permission rules used for saved views, shares and bundle gates; they are decision scaffolding, not a bypass of route-level dependencies.
+6. **Offline database scaffold.** `GET /api/postgres/migration-plan` and `POST /api/postgres/migration/verify` inspect `migrations/001_init.sql` statically. PeaCloud never connects to Postgres or applies the migration. `python scripts/migrate_postgres.py --plan|--sql|--verify` performs the same offline checks; an operator-supplied `--apply` requires `--dsn`, `--confirm-copy` and a local `psycopg` installation. Test on a copy of live data first; there is no silent production data migration.
+
+CLI equivalents: `identity-providers`, `identity-verify PROVIDER --token-file PATH`, `scim-provision PROVIDER --resource JSON [--tenant NAME]`, `identity-users`, `migration-plan`, `migration-verify`, `persistence-status`, `tenants`, `tenant-create NAME [--metadata JSON]`, `tenant-state NAME --enable|--disable`, `tenant-export NAME`, `tenant-delete NAME --confirm`, `rbac-policies`, `rbac-decision RESOURCE ACTION [--metadata JSON]`, `cost-proof-export` and `cost-proof-retention --days N`. Python SDK methods: `identity_providers`, `identity_verify`, `provision_scim`, `identity_users`, `postgres_migration_plan`, `verify_postgres_migration`, `persistence_status`, `tenants`, `create_tenant`, `set_tenant_state`, `export_tenant`, `delete_tenant`, `rbac_policies`, `rbac_decision`, `export_cost_proof` and `apply_cost_proof_retention`. TypeScript SDK methods and an admin Identity page mirror these surfaces.
 
 ### Enqueue parameters
 

@@ -6,9 +6,9 @@ This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.m
 
 PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
 
-## Current status (v0.32.0)
+## Current status (v0.33.0)
 
-Phases 0-14 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification for v0.32.0: 1237 backend tests passed (1 pre-existing Starlette/httpx warning); frontend typecheck/build, OpenAPI v0.32.0 regeneration, Compose validation and SBOM generation passed.
+Phases 0-15 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification for v0.33.0: 1270 backend tests passed (1 pre-existing Starlette/httpx warning); frontend typecheck/build, OpenAPI v0.33.0 regeneration, Compose validation and SBOM generation passed.
 
 | Phase | Version | Shipped core |
 | --- | --- | --- |
@@ -27,8 +27,9 @@ Phases 0-14 below are **shipped core previews**, each committed on its own branc
 | 12 | v0.30.0 | Opt-in Ed25519-signed policy bundles with trust tiers and public-key registry, offline trust-authority fetch plan, opt-in external policy-engine adapters, APIs/SDK/CLI, GUI trust controls and engine panel, TypeScript SDK and docs |
 | 13 | v0.31.0 | Credentialed provider adapters with guarded real apply, explicit capability matrix, read-only credential plan, both allow flags plus source allowlist, redacted records, APIs/SDK/CLI, GUI capability/gate panel, TypeScript SDK and docs |
 | 14 | v0.32.0 | Operator-supplied FOCUS reconciliation and variance gate, plan-only rightsizing tag handoff, preview delivery proof from observed states, reproducible case-study publishing, 7 endpoints/SDK/CLI/GUI panels, CI gate examples, case-study template and docs |
+| 15 | v0.33.0 | Explicit federated claim/group-to-role mapping and SCIM-like records, opt-in tenant-keyed JSON persistence, offline Postgres/RLS migration scaffold, cost-proof export/retention, tenant lifecycle export, centralized RBAC decisions, 16 endpoints/SDK/CLI/Identity page and docs |
 
-**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring. Phase 11 inference is heuristic rather than authoritative topology, discovery is explicit config plus a read-only plan with no automatic provider calls or granted access, and view sharing is role-gated/tenant-scoped, not a public link. Phase 12 signatures cover policy bundles only (locally managed Ed25519 keys, not signed software releases, certificates/CAs, third-party endorsements or SOC2); cryptographic operations use optional lazily imported `cryptography`, external engines are opt-in/disabled by default and contacted only on explicit evaluation, and no automatic policy monitoring or provider write is performed. Phase 13 permits narrow real provider writes only when every gate holds (approval token with deployment-local secret, `confirm=true`, risk/role, `PEACLOUD_ALLOW_APPLY`, `PEACLOUD_ALLOW_PROVIDER_APPLY` and a non-empty source allowlist); credentials are ambient only, idempotency is in-process/HA-unsafe, rollback is best-effort and there are no autonomous operations. Phase 14 uses only operator-supplied FOCUS rows with required ISO period dates and a documented 30-day proration basis; mixed currencies are rejected, the local rate card is illustrative and not a cloud price list, and the gate fails on variance above threshold or unmatched resources. Rightsizing acceptance is a plan-only AWS tag handoff, preview verification uses operator-supplied observed states (teardown is stopped/absent, not proven destruction), savings stay `unclaimed` without a separately verified operator figure, and reports are in-memory with deployment-local HMAC as an integrity hint — not a signed release, SOC2 evidence or production readiness.
+**Standing constraints for every phase:** read-only by default; cloud credentials optional and SDKs lazy-loaded; no provider writes unless an explicitly gated phase ships them; no hosted BYOC, SOC2, signed-release, real LLM/RAG or production-readiness claim; checks stay manual by default — Phase 10 automation is opt-in only (flag plus explicit `start()`) and is not continuous compliance monitoring. Phase 11 inference is heuristic rather than authoritative topology, discovery is explicit config plus a read-only plan with no automatic provider calls or granted access, and view sharing is role-gated/tenant-scoped, not a public link. Phase 12 signatures cover policy bundles only (locally managed Ed25519 keys, not signed software releases, certificates/CAs, third-party endorsements or SOC2); cryptographic operations use optional lazily imported `cryptography`, external engines are opt-in/disabled by default and contacted only on explicit evaluation, and no automatic policy monitoring or provider write is performed. Phase 13 permits narrow real provider writes only when every gate holds (approval token with deployment-local secret, `confirm=true`, risk/role, `PEACLOUD_ALLOW_APPLY`, `PEACLOUD_ALLOW_PROVIDER_APPLY` and a non-empty source allowlist); credentials are ambient only, idempotency is in-process/HA-unsafe, rollback is best-effort and there are no autonomous operations. Phase 14 uses only operator-supplied FOCUS rows with required ISO period dates and a documented 30-day proration basis; mixed currencies are rejected, the local rate card is illustrative and not a cloud price list, and the gate fails on variance above threshold or unmatched resources. Rightsizing acceptance is a plan-only AWS tag handoff, preview verification uses operator-supplied observed states (teardown is stopped/absent, not proven destruction), savings stay `unclaimed` without a separately verified operator figure, and reports are in-memory with deployment-local HMAC as an integrity hint — not a signed release, SOC2 evidence or production readiness. Phase 15 maps claims already verified by an operator's IdP/gateway; it is not an IdP, parses no raw SAML XML and contacts no SCIM endpoint. Optional JSON persistence is self-hosted and single-process, not a database; cost-proof retention is explicit and audited. The Postgres/RLS SQL is statically verified scaffolding with no runtime connection: database isolation is not claimed until an operator deploys and tests it on a copy of live data.
 
 ## Forward roadmap — phases 10–17
 
@@ -139,17 +140,17 @@ The unchecked items repeated in the historical phase sections below are consolid
 
 **Expectations / exit:** numbers come only from real operator-supplied exports; no fabricated savings; case studies are reproducible from a stored report and assumptions; observed-state teardown is not claimed as proven destruction; HMAC is an integrity hint, not a signed release; no production-readiness claim. All unchecked items above and in later phases remain required before exit.
 
-### Phase 15 — Enterprise identity and persistence (target v0.33.0)
+### Phase 15 — Enterprise identity and persistence (v0.33.0, core shipped)
 
-**Goal:** durable, self-hostable multi-tenant operation with real identity integration.
+**Goal:** self-hostable multi-tenant operation with explicit identity mapping and opt-in durable state.
 
 **Features we want to build**
-- [ ] SSO/SAML/SCIM with group-to-role and tenant mapping; dev header auth remains opt-in for local use.
-- [ ] Restore/introduce Postgres and row-level security scaffolding for durable queue, audit and snapshots, with migration tooling.
-- [ ] Durable cost-proof persistence for reconciliation, preview and case-study records, with export and retention.
-- [ ] Full RBAC on saved views, shares and bundles; tenant lifecycle with export on disable/delete.
+- [x] Federated claim mapping for signed OIDC/SAML-style JWTs supplied by an IdP/gateway, explicit group-to-role and tenant rules, SCIM-like provisioning records and opt-in dev headers.
+- [x] Offline Postgres/RLS migration scaffolding for tenant-keyed lifecycle, jobs, audit, snapshots, cost-proof and identity tables, with a guarded operator apply path.
+- [x] Optional durable cost-proof persistence for reconciliation, preview and case-study records, with explicit export and retention.
+- [x] Centralized RBAC decision catalog for existing view/share/bundle/tenant rules and tenant lifecycle with export on disable/delete.
 
-**Expectations / exit:** tenant isolation enforced in both API and database; migration tested on a copy of live data; self-hostable only — no hosted BYOC claim; no silent production data migration.
+**Expectations / exit:** API tenant isolation is enforced and tested; database isolation is scaffolded and statically verified but not claimed at runtime until an operator applies it after testing on a copy of live data. No silent production data migration, no hosted BYOC and no native IdP interoperability claim remain required before exit.
 
 ### Phase 16 — Governed intelligence (target v0.34.0)
 
@@ -422,21 +423,39 @@ The unchecked items repeated in the historical phase sections below are consolid
 
 **Goal:** reproducible cost and delivery evidence from operator-supplied inputs, with no fabricated savings or live environment claims.
 
-- [x] `app/cost_proof.py`: `CostProofError`, `parse_focus`, `reconcile_focus`, `reconciliations`, `get_reconciliation`, `accept_rightsizing`, `plan_preview`, `verify_preview`, `previews`, `build_case_study`, `case_studies`, `evidence_snapshot` and `reset`; offline, in-process and tenant-scoped with process-local in-memory stores.
+- [x] `app/cost_proof.py`: `CostProofError`, `parse_focus`, `reconcile_focus`, `reconciliations`, `get_reconciliation`, `accept_rightsizing`, `plan_preview`, `verify_preview`, `previews`, `build_case_study`, `case_studies`, `evidence_snapshot` and `reset`; offline, in-process and tenant-scoped with process-local in-memory stores by default. Phase 15 adds optional JSON persistence.
 - [x] Reconciliation of operator-supplied FOCUS rows with required ISO period dates, linear monthly proration on a documented 30-day basis, currency rejection/matching, illustrative local rate card or labeled operator-supplied expected values, and a gate on total variance above threshold or unmatched resources. No FOCUS export, savings figure or provider-console proof is bundled; no costs are invented.
 - [x] Plan-only AWS rightsizing acceptance (`peacloud:rightsizing=accepted`) that never approves or executes; preview plans restricted to Phase 13-supported actions with required tags, positive monthly cap and TTL <= 600, verified against operator-supplied observed states. Teardown means stopped/terminated/deleted/absent, not proven destruction; `delivered_in_time` is wall-clock time since plan creation; no real environment is provisioned or destroyed.
 - [x] Case-study publishing from an existing reconciliation plus at least one assumption; savings `unclaimed` without a separately verified operator figure. Reports carry content hashes and deployment-local HMAC with `PEACLOUD_APPROVAL_SECRET` (integrity hint, not a signed software release); no new environment variable is required.
 - [x] 7 API endpoints, Python SDK/CLI methods, TypeScript SDK methods, Cost-page panels, CI examples under `examples/ci-cost-gate/`, a case-study template and refreshed docs; every action enters the hash-chained audit trail and evidence packs include a `cost_proof` section.
 - [ ] Credentialed multi-account/project expansion into live scopes.
 - [ ] Multi-worker HA-safe idempotency and HA-safe scheduling.
-- [ ] Durable cost-proof persistence across restarts.
+- [x] Durable cost-proof persistence across restarts (Phase 15 opt-in `PEACLOUD_COST_PROOF_FILE`; no database).
 - [ ] Automatic provider state verification and measured provider delivery time.
 - [ ] SSO/SAML/SCIM.
 - [ ] Signed software releases (including SBOM signing).
 - [ ] SOC2-ready controls.
 - [ ] Three design partners in production.
 
-**Exit:** criteria remain open — evidence is limited to operator-supplied exports and observations, storage is in-memory and process-local, rightsizing acceptance is plan-only, and preview teardown is observed-state evidence rather than proven destruction. No persistence, automatic monitoring, real LLM/RAG, hosted BYOC, SSO/SAML/SCIM, signed release/SBOM signing, SOC2, production readiness or design-partner claim is made. All unchecked items above are required before exit.
+**Exit:** criteria remain open — evidence is limited to operator-supplied exports and observations, storage is process-local by default (Phase 15 adds optional JSON persistence), rightsizing acceptance is plan-only, and preview teardown is observed-state evidence rather than proven destruction. No automatic monitoring, real LLM/RAG, hosted BYOC, native SSO/SAML/SCIM, signed release/SBOM signing, SOC2, production readiness or design-partner claim is made. All unchecked items above are required before exit.
+
+## Phase 15 — Enterprise identity and persistence (v0.33.0, core shipped)
+
+**Goal:** self-hostable multi-tenant operation with explicit identity mapping and opt-in durable state.
+
+- [x] `app/identity.py` verifies signed JWTs from operator-configured `oidc`/`saml` providers (issuer/audience checked when configured) and normalizes operator-supplied SCIM-like User records. Tenant/group mappings are explicit; highest mapped role wins; no discovery fetch, raw SAML XML parsing, SCIM network call, invented credential or inferred email-domain rule. Dev headers remain opt-in.
+- [x] `app/persistence.py` adds tenant-keyed atomic JSON stores for identity users, tenant lifecycle records and cost-proof records. Unset paths remain process-local; `GET /api/persistence/status` reports paths without values. Cost-proof `export_bundle`, `apply_retention` and `purge` are explicit; no background cleanup runs.
+- [x] `app/tenants.py` enforces lifecycle at authentication: unknown tenants stay active, explicitly disabled/deleted tenants receive `403`. Disable/delete archives a deterministic export; delete requires `confirm=true`, clears local identity/cost-proof state and retains the append-only audit chain.
+- [x] `app/rbac.py` centralizes view/share/bundle/tenant decisions and `app/auth.py` supports federated JWTs with an `idp` claim while preserving local JWT and dev-header paths. Route-level `require_permission` dependencies remain authoritative.
+- [x] Offline `migrations/001_init.sql`, `app/postgres.py` and `scripts/migrate_postgres.py` provide tenant-keyed tables with RLS policies plus checksum/static verification. PeaCloud opens no database connection; `--apply` needs a DSN, `--confirm-copy` and local `psycopg`. No silent production data migration.
+- [x] 16 API endpoints, Python SDK methods, CLI commands, TypeScript SDK methods, an admin Identity page and refreshed docs; all lifecycle/provisioning actions enter the hash-chained audit trail.
+- [ ] Native SAML IdP interoperability certification and live SCIM endpoint integration.
+- [ ] Runtime database-backed queue/audit/snapshot storage and multi-process locking.
+- [ ] Credentialed multi-account/project expansion into live scopes and multi-worker HA-safe idempotency.
+- [ ] Signed software releases (including SBOM signing).
+- [ ] SOC2-ready controls and three design partners in production.
+
+**Exit:** API tenant isolation and opt-in persistence are tested; database isolation remains an operator-deployed scaffold until applied and tested on a copy of live data. No hosted BYOC, native IdP integration, signed release/SBOM signing, SOC2, autonomous operation, automatic monitoring, production readiness or design-partner claim is made. All unchecked items above are required before exit.
 
 ## Anti-goals
 
