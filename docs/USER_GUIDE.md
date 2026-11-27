@@ -7,19 +7,20 @@ PeaCloud is a **developer preview**, not a production-ready platform. The bundle
 ## Contents
 
 1. [Prerequisites](#1-prerequisites)
-2. [Quick start with Docker](#2-quick-start-with-docker)
-3. [Run locally without Docker](#3-run-locally-without-docker)
-4. [Authentication and roles](#4-authentication-and-roles)
-5. [GUI walkthrough](#5-gui-walkthrough)
-6. [Command-line usage](#6-command-line-usage)
-7. [API usage](#7-api-usage)
-8. [Configuration essentials](#8-configuration-essentials)
-9. [Common workflows](#9-common-workflows)
-10. [Persistence and reset](#10-persistence-and-reset)
-11. [Verification commands](#11-verification-commands)
-12. [Troubleshooting](#12-troubleshooting)
-13. [Safety boundaries](#13-safety-boundaries)
-14. [Further reading](#14-further-reading)
+2. [One-command start scripts](#2-one-command-start-scripts)
+3. [Quick start with Docker](#3-quick-start-with-docker)
+4. [Run locally without Docker](#4-run-locally-without-docker)
+5. [Authentication and roles](#5-authentication-and-roles)
+6. [GUI walkthrough](#6-gui-walkthrough)
+7. [Command-line usage](#7-command-line-usage)
+8. [API usage](#8-api-usage)
+9. [Configuration essentials](#9-configuration-essentials)
+10. [Common workflows](#10-common-workflows)
+11. [Persistence and reset](#11-persistence-and-reset)
+12. [Verification commands](#12-verification-commands)
+13. [Troubleshooting](#13-troubleshooting)
+14. [Safety boundaries](#14-safety-boundaries)
+15. [Further reading](#15-further-reading)
 
 ---
 
@@ -41,7 +42,37 @@ No cloud account is needed for the demo: PeaCloud ships deterministic demo inven
 
 ---
 
-## 2. Quick start with Docker
+## 2. One-command start scripts
+
+Root-level launchers are provided for both platforms. They create `.env` from `.env.example` if needed.
+
+**Linux / macOS:**
+
+```bash
+./start.sh              # Docker Compose preview (default)
+./start.sh -d           # pass extra flags to `docker compose up`
+./start.sh local        # API + worker + Vite, no Docker
+./start.sh --help
+```
+
+Make it executable first with `chmod +x start.sh`.
+
+**Windows (Command Prompt or PowerShell):**
+
+```bat
+start.bat               Docker Compose preview (default)
+start.bat -d            pass extra flags to `docker compose up`
+start.bat local         API + worker + Vite, no Docker
+start.bat -h
+```
+
+In `local` mode, both scripts create a Python virtual environment, install `requirements.txt`, load the process environment from `.env`, install frontend dependencies, then start the API and worker while Vite runs in the foreground. Stop the foreground GUI with Ctrl+C; the Linux script also stops the background Python processes, while on Windows you can close the minimized API/Worker console windows (they are also terminated when `npm run dev` exits normally).
+
+These scripts are conveniences for the developer preview. For hardened single-host settings, follow the [deployment guide](operations/PRODUCTION_DEPLOYMENT_GUIDE.md).
+
+---
+
+## 3. Quick start with Docker
 
 From the repository root:
 
@@ -77,11 +108,11 @@ Do not expose this default Compose setup to the internet: `PEACLOUD_DEV_MODE=tru
 
 ---
 
-## 3. Run locally without Docker
+## 4. Run locally without Docker
 
 Use separate terminals for the API, worker, and frontend.
 
-### 3.1 Install Python dependencies
+### 4.1 Install Python dependencies
 
 Bash:
 
@@ -106,7 +137,7 @@ pip install -r requirements-cloud.txt   # real read-only inventory adapters
 pip install -r requirements-trust.txt   # Ed25519 policy-bundle signing/verification only
 ```
 
-### 3.2 Export configuration
+### 4.2 Export configuration
 
 PeaCloud reads process environment variables; it does **not** load `.env` itself. For a local preview, export the essentials:
 
@@ -128,7 +159,7 @@ $env:PEACLOUD_TENANT = "demo"
 
 The placeholder `PEACLOUD_JWT_SECRET` in `.env.example` is irrelevant while `PEACLOUD_DEV_MODE=true`. Replace it before switching to production mode.
 
-### 3.3 Start the services
+### 4.3 Start the services
 
 Terminal 1 — API:
 
@@ -156,7 +187,7 @@ If Redis is unavailable, the API and worker still start with an in-memory queue,
 
 ---
 
-## 4. Authentication and roles
+## 5. Authentication and roles
 
 ### Developer preview mode
 
@@ -185,7 +216,7 @@ Paste a signed JWT into **Settings → Bearer token (production)** in the GUI, o
 
 ---
 
-## 5. GUI walkthrough
+## 6. GUI walkthrough
 
 The left navigation contains these pages. Availability depends on your role.
 
@@ -221,7 +252,7 @@ The SQL page is read-only: writes, comments, semicolons, and multiple statements
 
 ---
 
-## 6. Command-line usage
+## 7. Command-line usage
 
 The CLI uses the same API and global flags:
 
@@ -253,7 +284,7 @@ Run `python -m pea --help` for the full command list. A failing CI gate exits `2
 
 ---
 
-## 7. API usage
+## 8. API usage
 
 Health check (no auth dependency):
 
@@ -290,7 +321,7 @@ In production mode, replace the dev headers with `Authorization: Bearer <JWT>`. 
 
 ---
 
-## 8. Configuration essentials
+## 9. Configuration essentials
 
 All settings are documented in `.env.example`. The most useful ones are:
 
@@ -318,9 +349,9 @@ Important rules:
 
 ---
 
-## 9. Common workflows
+## 10. Common workflows
 
-### 9.1 Enqueue and inspect a job
+### 10.1 Enqueue and inspect a job
 
 ```bash
 python -m pea --role operator --tenant demo enqueue diagnostic --priority high
@@ -330,7 +361,7 @@ python -m pea --role operator --tenant demo status <JOB_ID>
 
 `diagnostic`, `discovery`, and `inventory-refresh` are safe handlers. Job IDs are useful for support and audit lookups.
 
-### 9.2 Create a guarded apply plan (nothing is executed)
+### 10.2 Create a guarded apply plan (nothing is executed)
 
 ```bash
 STEPS='[{"id":"s1","kind":"tag_resource","target":"vm-1","payload":{"owner":"api"}}]'
@@ -344,7 +375,7 @@ python -m pea --role operator --tenant demo apply-status PLAN_ID
 
 The default adapter is `dry-run` (no side effects). `local-log` keeps records in memory and requires `PEACLOUD_ALLOW_APPLY=true`. `provider-stub` always refuses. Real `provider-*` writes require every gate, including a valid approval token, `confirm=true`, risk/role checks, both allow flags, and a non-empty source allowlist.
 
-### 9.3 Use governed intelligence
+### 10.3 Use governed intelligence
 
 Set explicit local sources (paths must be readable by the API process; in Docker, use paths inside the container or add a volume mount):
 
@@ -362,7 +393,7 @@ python -m pea --role auditor --tenant demo intelligence-eval-run
 
 Retrieval is tenant-scoped, cited, and deterministic. Questions containing SQL, shell commands, secrets, or prompt-injection phrases are refused. If no document matches, the deterministic `ask` engine answers instead. Every tool call enters the hash-chained audit trail with an argument hash, not the raw prompt.
 
-### 9.4 Verify real cost data
+### 10.4 Verify real cost data
 
 ```bash
 python -m pea --role operator --tenant demo cost-reconcile \
@@ -373,7 +404,7 @@ python -m pea --role operator --tenant demo cost-reconciliations
 
 Supply your own FOCUS export; PeaCloud does not invent cost figures. Exit code `2` means the gate failed.
 
-### 9.5 Review the audit chain
+### 10.5 Review the audit chain
 
 ```bash
 python -m pea --role auditor --tenant demo audit-chain
@@ -384,7 +415,7 @@ This detects tampering in the local hash chain. It is not a compliance certifica
 
 ---
 
-## 10. Persistence and reset
+## 11. Persistence and reset
 
 | Data | Default | Durable option |
 |---|---|---|
@@ -404,7 +435,7 @@ To reset a local run, stop both Python processes and delete the optional JSON fi
 
 ---
 
-## 11. Verification commands
+## 12. Verification commands
 
 Run these before changing configuration or building a release:
 
@@ -422,7 +453,7 @@ On Windows PowerShell, use `$env:PYTHONPATH='.'` before `pytest` and the Python 
 
 ---
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -439,7 +470,7 @@ On Windows PowerShell, use `$env:PYTHONPATH='.'` before `pytest` and the Python 
 
 ---
 
-## 13. Safety boundaries
+## 14. Safety boundaries
 
 - This is a developer preview, not production-ready software.
 - Default Compose configuration is local/private only.
@@ -451,7 +482,7 @@ On Windows PowerShell, use `$env:PYTHONPATH='.'` before `pytest` and the Python 
 
 ---
 
-## 14. Further reading
+## 15. Further reading
 
 - [README](../README.md) — feature map and quick reference
 - [API reference](api/OPENAPI.md) — endpoint and flow details
