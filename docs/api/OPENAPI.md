@@ -1,4 +1,4 @@
-# PeaCloud API reference — v0.33.0
+# PeaCloud API reference — v0.34.0
 
 The machine-readable schema is [`openapi.json`](openapi.json). Regenerate it with:
 
@@ -228,6 +228,18 @@ This phase maps identity claims into the existing RBAC model; it does not contac
 
 CLI equivalents: `identity-providers`, `identity-verify PROVIDER --token-file PATH`, `scim-provision PROVIDER --resource JSON [--tenant NAME]`, `identity-users`, `migration-plan`, `migration-verify`, `persistence-status`, `tenants`, `tenant-create NAME [--metadata JSON]`, `tenant-state NAME --enable|--disable`, `tenant-export NAME`, `tenant-delete NAME --confirm`, `rbac-policies`, `rbac-decision RESOURCE ACTION [--metadata JSON]`, `cost-proof-export` and `cost-proof-retention --days N`. Python SDK methods: `identity_providers`, `identity_verify`, `provision_scim`, `identity_users`, `postgres_migration_plan`, `verify_postgres_migration`, `persistence_status`, `tenants`, `create_tenant`, `set_tenant_state`, `export_tenant`, `delete_tenant`, `rbac_policies`, `rbac_decision`, `export_cost_proof` and `apply_cost_proof_retention`. TypeScript SDK methods and an admin Identity page mirror these surfaces.
 
+### Governed intelligence flow (Phase 16 core preview)
+
+This flow is local and deterministic. PeaCloud reads only operator-allowlisted files, calls no external model and performs no autonomous action.
+
+1. **Configure sources.** `PEACLOUD_INTELLIGENCE_SOURCES` is a JSON list of `{name, tenant, path, kind}` objects. Wildcard tenants are rejected; `GET /api/intelligence/sources` returns descriptors (status, checksum, chunk count) without file contents.
+2. **Ask safely.** `POST /api/intelligence/query` (`resources:read`) screens prompt-injection and SQL/command patterns, retrieves only the caller's tenant chunks, redacts secret-like and instruction-like lines and returns cited excerpts with source, chunk and checksum. Unmatched questions use the deterministic `POST /api/ask` engine. Token and USD estimates are local guardrails; no paid model is called.
+3. **Propose without executing.** Issue an MCP approval with `POST /api/mcp/approvals` for `intelligence_propose` and the exact arguments, then call `POST /api/intelligence/propose` (`job:create`). The result is a Phase 6 apply plan with a fingerprint, `status=planned` and `executed=false`; the normal approve, `confirm=true`, risk/role and Phase 13 adapter gates still apply.
+4. **Audit every call.** `/api/mcp/call`, `/api/intelligence/query`, `/api/intelligence/propose` and approval issuance append hash-chained events with tool name, argument hash, read-only flag and expiry metadata. Raw prompts, arguments and tokens are never written.
+5. **Gate releases offline.** `POST /api/intelligence/eval/run` (`audit:read`) runs deterministic cases for fallback, SQL/injection blocking, redaction, tenant filtering, citation shape, budgets, proposal allowlisting, plan-only contract and no-remote-model. `GET /api/intelligence/eval` reads the last result; `PEACLOUD_INTELLIGENCE_FILE` optionally persists it.
+
+CLI equivalents: `intelligence-status`, `intelligence-sources`, `intelligence-tools`, `intelligence-query QUESTION... [--sources JSON]`, `intelligence-proposal-approval NAME --steps JSON [--context JSON] [--question-hash TEXT]`, `intelligence-propose NAME --steps JSON [--context JSON] [--question-hash TEXT] [--approval-token TOKEN]`, `intelligence-eval` and `intelligence-eval-run`. `intelligence-eval-run` exits `0` on a passing gate and `2` when any case fails. Python SDK methods: `intelligence_status`, `intelligence_sources`, `intelligence_tools`, `intelligence_query`, `intelligence_proposal`, `issue_intelligence_approval`, `intelligence_eval` and `run_intelligence_eval`; TypeScript SDK methods and an Agent-page panel mirror them.
+
 ### Enqueue parameters
 
 `POST /api/jobs/{kind}`
@@ -292,9 +304,9 @@ Only estimates are returned; nothing is applied. Enqueue responses include `cost
 
 ### Governed agent surface (Phase 5 core preview)
 
-Deterministic and offline throughout: no LLM, no RAG, no network calls and no provider writes.
+Deterministic and offline throughout at Phase 5; Phase 16 adds local extractive retrieval but still no external model, network call or provider write.
 
-- **MCP approval flow:** `GET /api/mcp/tools` lists tools (seven read-only; `create_workflow` is allowlisted and needs `job:create`). Issue a token with `POST /api/mcp/approvals` using the exact arguments you will call with; the HMAC token is bound to tool + canonical arguments + tenant + subject + expiry and verified in constant time with `PEACLOUD_APPROVAL_SECRET`. Pass it as `approval_token` to `POST /api/mcp/call`. A missing or invalid token returns HTTP 428 with `detail` plus `requirements`; a tool permission failure returns 403. Custom tools require explicit registration.
+- **MCP approval flow:** `GET /api/mcp/tools` lists tools (ten read-only; `create_workflow` and `intelligence_propose` are approval-gated and need `job:create`). Issue a token with `POST /api/mcp/approvals` using the exact arguments you will call with; the HMAC token is bound to tool + canonical arguments + tenant + subject + expiry and verified in constant time with `PEACLOUD_APPROVAL_SECRET`. Pass it as `approval_token` to `POST /api/mcp/call`. A missing or invalid token returns HTTP 428 with `detail` plus `requirements`; a tool permission failure returns 403. Custom tools require explicit registration.
 - **Ask:** `POST /api/ask` takes `{"question": "..."}` and returns a deterministic answer for one tenant-scoped intent (`inventory_count`, `inventory_idle`, `cost_summary`, `cost_allocation`, `cost_anomalies`, `budget_status`, `rightsizing`, `unknown`). SQL, comments and semicolons are rejected with HTTP 400. `SUGGESTED_QUESTIONS` is available.
 - **Unexecuted proposals:** `POST /api/runbooks/propose` and `POST /api/marketplace/install-plan` return plans with `approval_required: true` and `executed: false`; runbook plans carry a deterministic cost preview and rollback metadata. Plugin entrypoints are never imported or executed.
 - **Deployment templates:** only `local` is `deployment_ready`; `byoc`, `hosted` and `msp` are roadmap/template-only with explicit gaps.

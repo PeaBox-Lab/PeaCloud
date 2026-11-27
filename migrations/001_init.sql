@@ -1,4 +1,4 @@
--- PeaCloud Postgres/RLS scaffold (v0.33.0).
+-- PeaCloud Postgres/RLS scaffold (v0.34.0).
 -- This SQL is NOT applied by PeaCloud. It is a self-hosted deployment scaffold.
 -- Test on a copy of live data first; there is no silent production migration.
 -- Each connection must set the tenant before querying:

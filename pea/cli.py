@@ -428,6 +428,30 @@ def build_parser() -> argparse.ArgumentParser:
     retention_cmd = sub.add_parser('cost-proof-retention', help='Apply explicit cost-proof retention')
     retention_cmd.add_argument('--days', type=float, required=True)
 
+    sub.add_parser('intelligence-status', help='Show governed-intelligence mode and guardrails')
+    sub.add_parser('intelligence-sources', help='List tenant-allowlisted local documents')
+    sub.add_parser('intelligence-tools', help='List governed-intelligence tool descriptors')
+    query_cmd = sub.add_parser('intelligence-query', help='Query allowlisted documents with deterministic fallback')
+    query_cmd.add_argument('question', nargs='+', help='Read-only question')
+    query_cmd.add_argument('--sources', help='JSON list of allowlisted source names')
+    propose_cmd = sub.add_parser('intelligence-propose', help='Create a planned proposal; never executes')
+    propose_cmd.add_argument('name')
+    propose_cmd.add_argument('--steps', required=True, help='JSON list of allowlisted steps')
+    propose_cmd.add_argument('--context', default='{}', help='JSON context object')
+    propose_cmd.add_argument('--question-hash', help='Optional hash of the originating question')
+    propose_cmd.add_argument('--approval-token', help='MCP approval token for intelligence_propose')
+    approval_cmd = sub.add_parser(
+        'intelligence-proposal-approval',
+        help='Issue an MCP approval token for an intelligence proposal',
+    )
+    approval_cmd.add_argument('name')
+    approval_cmd.add_argument('--steps', required=True, help='JSON list of allowlisted steps')
+    approval_cmd.add_argument('--context', default='{}', help='JSON context object')
+    approval_cmd.add_argument('--question-hash', help='Optional hash of the originating question')
+    approval_cmd.add_argument('--ttl', type=int, default=300)
+    sub.add_parser('intelligence-eval', help='Show the last offline evaluation result')
+    sub.add_parser('intelligence-eval-run', help='Run the offline eval/red-team gate')
+
     jobs_cmd = sub.add_parser('jobs', help='List jobs (optionally filter by status)')
     jobs_cmd.add_argument('--status', help='Only show jobs with this status')
 
@@ -891,6 +915,38 @@ def _invoke(client: PeaCloudClient, args: argparse.Namespace) -> Any:
         return client.export_cost_proof()
     if command == 'cost-proof-retention':
         return client.apply_cost_proof_retention(args.days)
+    if command == 'intelligence-status':
+        return client.intelligence_status()
+    if command == 'intelligence-sources':
+        return client.intelligence_sources()
+    if command == 'intelligence-tools':
+        return client.intelligence_tools()
+    if command == 'intelligence-query':
+        sources = None
+        if args.sources is not None:
+            sources = json.loads(args.sources)
+            if not isinstance(sources, list):
+                raise ValueError('--sources must be a JSON list')
+        return client.intelligence_query(' '.join(args.question), sources)
+    if command in ('intelligence-propose', 'intelligence-proposal-approval'):
+        steps = json.loads(args.steps)
+        if not isinstance(steps, list):
+            raise ValueError('--steps must be a JSON list')
+        context = json.loads(args.context)
+        if not isinstance(context, dict):
+            raise ValueError('--context must be a JSON object')
+        if command == 'intelligence-propose':
+            return client.intelligence_proposal(
+                args.name, steps, context, args.question_hash,
+                args.approval_token,
+            )
+        return client.issue_intelligence_approval(
+            args.name, steps, context, args.question_hash, args.ttl,
+        )
+    if command == 'intelligence-eval':
+        return client.intelligence_eval()
+    if command == 'intelligence-eval-run':
+        return client.run_intelligence_eval()
     if command == 'jobs':
         jobs = client.jobs()
         if args.status:
@@ -1003,6 +1059,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         'cost-reconciliations': ['id', 'created_at', 'actual_usd', 'expected_usd', 'variance_pct'],
         'case-studies': ['id', 'reconciliation_id', 'savings_claim_status', 'created_at'],
         'identity-users': ['id', 'tenant', 'provider', 'subject', 'role', 'active'],
+        'intelligence-sources': ['name', 'tenant', 'kind', 'status', 'chunks'],
+        'intelligence-tools': ['name', 'permission', 'read_only', 'description'],
+        'intelligence-eval': ['tenant', 'suite', 'passed', 'passed_count', 'failed_count'],
+        'intelligence-eval-run': ['tenant', 'suite', 'passed', 'passed_count', 'failed_count'],
         'tenants': ['name', 'status', 'created_at'],
         'jobs': ['id', 'kind', 'status', 'priority', 'attempts'],
         'enqueue': ['id', 'kind', 'status', 'priority', 'attempts'],
@@ -1022,6 +1082,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ):
         reasons = ', '.join((data.get('gate') or {}).get('reasons', [])) or 'unknown variance'
         print(f'pea: cost gate failed: {reasons}', file=sys.stderr)
+        return 2
+    if (
+        args.command == 'intelligence-eval-run'
+        and isinstance(data, dict)
+        and not data.get('passed', False)
+    ):
+        failed = data.get('failed_count', 0)
+        print(f'pea: intelligence eval gate failed: {failed} case(s)', file=sys.stderr)
         return 2
     return 0
 

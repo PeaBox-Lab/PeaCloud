@@ -25,6 +25,7 @@ from app import discovery
 from app import drift_rules
 from app import estimates
 from app import evidence
+from app import governed_intelligence
 from app import identity
 from app import integrations
 from app import marketplace
@@ -63,7 +64,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.33.0'
+VERSION = '0.34.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS
@@ -243,6 +244,49 @@ def _chained_audit(principal: Principal, action: str, resource: str,
         # The regular audit trail remains authoritative if the chain refuses an
         # event (for example, a secret-like field slipped into details).
         pass
+
+
+def _audit_tool_attempt(request: Optional[Request], principal: Principal,
+                        tool: str, arguments: dict, outcome: str,
+                        approval_token: Optional[str] = None,
+                        read_only: Optional[bool] = None) -> None:
+    """Append a chained event without raw prompts, arguments or tokens."""
+
+    details = {
+        'tool': tool,
+        'arguments_hash': mcp._arguments_hash(arguments),
+        'outcome': outcome,
+    }
+    if read_only is None:
+        try:
+            read_only = mcp.tool_registry.describe(tool).get('read_only')
+        except mcp.ToolError:
+            read_only = None
+    if read_only is not None:
+        details['read_only'] = read_only
+    if approval_token:
+        details['approval_present'] = True
+    _chained_audit(principal, 'mcp_tool_call', tool, details, request)
+
+
+def _audit_tool_call(request: Optional[Request], principal: Principal,
+                     arguments: dict, result: dict,
+                     approval_token: Optional[str] = None) -> None:
+    _audit_tool_attempt(
+        request, principal, str(result.get('tool') or 'mcp'), arguments,
+        'ok', approval_token, result.get('read_only'),
+    )
+
+
+def _audit_intelligence_route(request: Request, principal: Principal,
+                              action: str, resource: str = 'intelligence',
+                              details: Optional[dict] = None) -> None:
+    """Audit safe read metadata for Phase 16 API routes."""
+
+    payload = {'read_only': True, 'outcome': 'ok'}
+    if details:
+        payload.update(details)
+    _chained_audit(principal, action, resource, payload, request)
 
 
 @app.get('/api/audit/chain')
@@ -483,6 +527,19 @@ class RbacDecisionRequest(BaseModel):
 
 class RetentionRequest(BaseModel):
     retention_days: float
+
+
+class IntelligenceQueryRequest(BaseModel):
+    question: str
+    sources: Optional[list[str]] = None
+
+
+class IntelligenceProposalRequest(BaseModel):
+    name: str
+    steps: list[dict] = []
+    context: dict = {}
+    question_hash: Optional[str] = None
+    approval_token: Optional[str] = None
 
 
 @app.get('/api/resources')
@@ -796,13 +853,16 @@ def mcp_approvals(body: McpApprovalRequest, request: Request,
         )
     except mcp.ToolError as exc:
         raise HTTPException(400, str(exc))
-    log_event(
-        user=principal.subject,
-        action='mcp_approval_issued',
-        resource=body.tool,
-        details={'tool': body.tool, 'expires_at': token.get('expires_at')},
-        tenant=principal.tenant,
-        request=request,
+    _chained_audit(
+        principal, 'mcp_approval_issued', body.tool,
+        {
+            'tool': body.tool,
+            'arguments_hash': mcp._arguments_hash(body.arguments),
+            'read_only': True,
+            'outcome': 'ok',
+            'expires_at': token.get('expires_at'),
+        },
+        request,
     )
     return token
 
@@ -815,21 +875,22 @@ def mcp_call(body: McpCallRequest, request: Request,
             body.tool, body.arguments, principal, approval_token=body.approval_token
         )
     except mcp.ApprovalRequired as exc:
+        _audit_tool_attempt(
+            request, principal, body.tool, body.arguments,
+            'approval_required', body.approval_token,
+        )
         raise HTTPException(428, {
             'detail': str(exc),
             'requirements': exc.requirements,
         })
     except mcp.ToolError as exc:
+        _audit_tool_attempt(
+            request, principal, body.tool, body.arguments, 'error',
+            body.approval_token,
+        )
         status = 403 if 'permission' in str(exc).lower() else 400
         raise HTTPException(status, str(exc))
-    log_event(
-        user=principal.subject,
-        action='mcp_tool_call',
-        resource=body.tool,
-        details={'read_only': result['read_only']},
-        tenant=principal.tenant,
-        request=request,
-    )
+    _audit_tool_call(request, principal, body.arguments, result, body.approval_token)
     return result
 
 
@@ -1255,6 +1316,7 @@ def persistence_status(
         'identity': identity.store,
         'tenants': tenants.store,
         'cost_proof': cost_proof._store,
+        'intelligence': governed_intelligence.store,
     })
 
 
@@ -1366,6 +1428,165 @@ def cost_proof_retention(
     _chained_audit(
         principal, 'cost_proof_retention_applied', 'cost-proof',
         {'tenant': result['tenant'], 'removed': result['removed']}, request,
+    )
+    return result
+
+
+# Phase 16 — governed intelligence
+@app.get('/api/intelligence/status')
+def intelligence_status(
+    request: Request,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    result = governed_intelligence.status(principal.tenant)
+    _audit_intelligence_route(
+        request, principal, 'intelligence_status_read',
+        details={'tool_count': len(result.get('tools', []))},
+    )
+    return result
+
+
+@app.get('/api/intelligence/sources')
+def intelligence_sources(
+    request: Request,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    try:
+        result = governed_intelligence.source_descriptors(principal.tenant)
+    except governed_intelligence.IntelligenceError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _audit_intelligence_route(
+        request, principal, 'intelligence_sources_read',
+        details={'source_count': len(result)},
+    )
+    return result
+
+
+@app.get('/api/intelligence/tools')
+def intelligence_tools(
+    request: Request,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    tools = []
+    for name in governed_intelligence.TOOL_NAMES:
+        tool = mcp.tool_registry.describe(name)
+        if tool['permission'] in principal.permissions:
+            tools.append(tool)
+    _audit_intelligence_route(
+        request, principal, 'intelligence_tools_read',
+        details={'tool_count': len(tools)},
+    )
+    return tools
+
+
+@app.post('/api/intelligence/query')
+def intelligence_query(
+    body: IntelligenceQueryRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('resources:read')),
+):
+    arguments = {'question': body.question, 'sources': body.sources}
+    try:
+        result = mcp.call_tool('intelligence_query', arguments, principal)
+    except mcp.ApprovalRequired as exc:
+        _audit_tool_attempt(
+            request, principal, 'intelligence_query', arguments,
+            'approval_required',
+        )
+        raise HTTPException(428, {
+            'detail': str(exc),
+            'requirements': exc.requirements,
+        })
+    except mcp.ToolError as exc:
+        _audit_tool_attempt(
+            request, principal, 'intelligence_query', arguments, 'error'
+        )
+        status = 403 if 'permission' in str(exc).lower() else 400
+        raise HTTPException(status, str(exc))
+    _audit_tool_call(request, principal, arguments, result)
+    return result['result']
+
+
+@app.post('/api/intelligence/propose')
+def intelligence_propose(
+    body: IntelligenceProposalRequest,
+    request: Request,
+    principal: Principal = Depends(require_permission('job:create')),
+):
+    arguments = {
+        'name': body.name,
+        'steps': body.steps,
+        'context': body.context,
+        'question_hash': body.question_hash,
+    }
+    try:
+        result = mcp.call_tool(
+            'intelligence_propose', arguments, principal,
+            approval_token=body.approval_token,
+        )
+    except mcp.ApprovalRequired as exc:
+        _audit_tool_attempt(
+            request, principal, governed_intelligence.PROPOSE_TOOL, arguments,
+            'approval_required', body.approval_token,
+        )
+        raise HTTPException(428, {
+            'detail': str(exc),
+            'requirements': exc.requirements,
+        })
+    except mcp.ToolError as exc:
+        _audit_tool_attempt(
+            request, principal, governed_intelligence.PROPOSE_TOOL, arguments, 'error',
+            body.approval_token,
+        )
+        status = 403 if 'permission' in str(exc).lower() else 400
+        raise HTTPException(status, str(exc))
+    _audit_tool_call(request, principal, arguments, result, body.approval_token)
+    return result['result']
+
+
+@app.get('/api/intelligence/eval')
+def intelligence_eval(
+    request: Request,
+    principal: Principal = Depends(require_permission('audit:read')),
+):
+    result = governed_intelligence.last_eval(principal.tenant)
+    if result is None:
+        payload = {
+            'format': governed_intelligence.FORMAT,
+            'tenant': principal.tenant,
+            'suite': 'phase16-offline-governance-v1',
+            'status': 'not_run',
+            'read_only': True,
+        }
+        _audit_intelligence_route(
+            request, principal, 'intelligence_eval_read',
+            details={'status': 'not_run'},
+        )
+        return payload
+    _audit_intelligence_route(
+        request, principal, 'intelligence_eval_read',
+        details={'status': 'available', 'passed': result.get('passed')},
+    )
+    return result
+
+
+@app.post('/api/intelligence/eval/run')
+def intelligence_eval_run(
+    request: Request,
+    principal: Principal = Depends(require_permission('audit:read')),
+):
+    try:
+        result = governed_intelligence.evaluate(principal.tenant)
+    except governed_intelligence.IntelligenceError as exc:
+        raise HTTPException(exc.status, str(exc))
+    _chained_audit(
+        principal, 'intelligence_eval_run', 'intelligence',
+        {
+            'passed': result['passed'],
+            'case_count': result['case_count'],
+            'failed_count': result['failed_count'],
+        },
+        request,
     )
     return result
 

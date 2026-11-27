@@ -1,4 +1,4 @@
-# Security Model — v0.33.0
+# Security Model — v0.34.0
 
 ## Trust boundaries
 
@@ -43,6 +43,7 @@
 - **Principal → tenant lifecycle:** every authenticated principal passes `tenants.ensure_active`; explicitly disabled/deleted tenants receive `403` while unknown tenants remain active for backward compatibility. Tenant lifecycle endpoints require `tenant:read`; delete requires `confirm=true`, archives a deterministic export first, clears local identity/cost-proof state and retains the append-only audit chain.
 - **Optional JSON stores → disk:** `PEACLOUD_IDENTITY_FILE`, `PEACLOUD_TENANT_FILE` and `PEACLOUD_COST_PROOF_FILE` are opt-in; unset means process-local memory. Writes are atomic and tenant-keyed, corrupt files start empty, and `GET /api/persistence/status` reports paths without values. Protect these files with restrictive permissions and tested backups; they are not a database and provide no cross-process locking.
 - **Postgres/RLS scaffold → operator:** `migrations/001_init.sql` is verified statically by the API/CLI. PeaCloud opens no database connection and applies nothing; any operator apply requires a DSN, `--confirm-copy` and a local `psycopg`, after testing on a copy of live data. There is no silent production migration and no database-enforced isolation at runtime until an operator deploys this scaffold themselves.
+- **Operator documents → governed intelligence:** `PEACLOUD_INTELLIGENCE_SOURCES` names exact local text/markdown files and one tenant per source; wildcards are rejected and no discovery or network fetch occurs. Questions are screened for injection/SQL/command patterns, only the caller's tenant chunks are retrieved, secret-like and instruction-like lines are redacted, and citations carry source, tenant, chunk and checksum. Proposals plan only; all tool calls and approval issuances enter the hash chain with argument hashes instead of raw prompts or tokens.
 
 ## Authorization
 
@@ -70,10 +71,10 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Endpoint permissions are checked server-side, and each MCP tool enforces its own permission: seven built-ins are read-only, while `create_workflow` requires `job:create` and an approval token. Custom tools require explicit registration.
 - Approval tokens are verified in constant time against `PEACLOUD_APPROVAL_SECRET`; they are bound to tool + canonical arguments + tenant + subject + expiry. Missing/invalid approval returns HTTP 428 with `detail` plus `requirements`; tool permission failures return 403.
 - `PEACLOUD_APPROVAL_SECRET` and `PEACLOUD_WEBHOOK_SECRET` are never logged, returned or stored in audit details. Empty approval secrets fall back to a random per-process value; multi-worker deployments must set a stable value.
-- `POST /api/ask` is deterministic and tenant-scoped; SQL, comments and semicolons are rejected. There is no LLM prompt injection surface and no network use.
+- `POST /api/ask` is deterministic and tenant-scoped; SQL, comments and semicolons are rejected. Phase 16 `POST /api/intelligence/query` screens prompt-injection and command patterns before local retrieval. No external model or network use occurs.
 - Runbook and marketplace proposals are unexecuted (`approval_required: true`, `executed: false`), carry rollback metadata/cost previews and cannot apply changes. Plugin entrypoints are never imported or executed.
 - The SBOM is deterministic and contains only dependency metadata — no secrets, credentials or environment values.
-- There is no real LLM/RAG over org documents, no hosted BYOC tier, no signed releases and no SOC2 certification. This is not a production-readiness claim.
+- There is no external LLM/RAG service over org documents, no hosted BYOC tier, no signed releases and no SOC2 certification. This is not a production-readiness claim.
 
 ## Guarded apply security (Phase 6 core preview)
 
@@ -84,7 +85,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - `dry-run` is the default and has no side effects; `local-log` writes in-memory local records only; `provider-stub` always refuses. No network or provider SDK calls ship and no real provider mutations are performed.
 - A failed step rolls back previously applied steps in reverse order; apply events are emitted via `log_event`, and the audit chain rejects secret-like fields.
 - The tenant-scoped SHA-256 chain is optionally written atomically to `PEACLOUD_AUDIT_CHAIN_FILE`; verification detects tampering. This is not SOC2 certification or any other compliance certification, and it does not make the deployment production-ready.
-- There is still no real LLM/RAG, no hosted BYOC tier and no real provider apply adapter with credentials.
+- There is still no external LLM/RAG service, no hosted BYOC tier and no real provider apply adapter with credentials.
 
 ## Snapshot and view security (Phase 7 core preview)
 
@@ -94,7 +95,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Diffs are deterministic and read-only: they compare two snapshots from the same tenant and produce added/removed/changed entries, field-level changes, severity and counts. They make no provider calls and do not poll, so this is not continuous drift monitoring.
 - Ownership is derived from case-insensitive `owner`, `team`, `cost_center` and `environment` tags (`unassigned` when absent); cost correlation uses the caller's existing tenant costs. No tag or resource is mutated.
 - Saved views accept only allowlisted filters (`provider`, `type`, `region`, `state`, `owner`, `source`). Running a view is a read-only inventory filter requiring `resources:read`; saving and deleting views require `job:create`.
-- This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no real LLM/RAG, no hosted BYOC tier and no real provider write path.
+- This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no external LLM/RAG service, no hosted BYOC tier and no real provider write path.
 
 ## Drift rule and policy bundle security (Phase 8 core preview)
 
@@ -104,7 +105,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Bundles and exports contain no secrets, credentials or environment values; export emits only `format: peacloud-policy-bundle-v1` data.
 - Drift checks and bundle evaluations are explicit, deterministic and read-only: findings are returned to the caller, never written to a store or queue, and proposed actions are never executed. No provider is called and no cloud state is changed.
 - Drift checks remain manual by default; Phase 10 scheduling is opt-in only (explicit tick or enabled loop), not continuous automatic drift monitoring, and there is no OPA/Cedar-compatible execution.
-- This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no real LLM/RAG, no hosted BYOC tier and no provider write path.
+- This is not continuous compliance monitoring, SOC2 certification or any other certification; there is still no external LLM/RAG service, no hosted BYOC tier and no provider write path.
 
 ## Bundle attestation and evidence pack security (Phase 9 core preview)
 
@@ -112,7 +113,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Bundle tokens are bound to the canonical content hash (name/version/checksum/rules), issuer, issue/expiry and tier `attested`; changed bundles and expired tokens do not verify. `require_attested(name)` enforces attestation only when `PEACLOUD_REQUIRE_ATTESTED_BUNDLES` is truthy (default `false`); otherwise trust is advisory. Verification failures are returned as valid/tier/reason rather than raised.
 - Evidence packs are point-in-time and tenant-scoped: assembly and verification apply to the caller's tenant and use only existing local state. `generated_at` is excluded from the content hash, so identical state hashes identically; verification cannot detect drift after assembly and is not continuous monitoring.
 - Packs and exports contain no secrets, credentials or environment values; the shared secret and HMAC input are never embedded as retrievable secret data. Reads and verification require `resources:read`, are scoped to the caller's tenant and make no provider writes, network calls or external policy-engine calls.
-- This is not SOC2 or any certification, not a production-readiness claim and not a compliance assurance. There is still no real LLM/RAG, no hosted BYOC tier, no high-availability topology and no real provider write path.
+- This is not SOC2 or any certification, not a production-readiness claim and not a compliance assurance. There is still no external LLM/RAG service, no hosted BYOC tier, no high-availability topology and no real provider write path.
 
 ## Scheduling and alert security (Phase 10 core preview)
 
@@ -122,7 +123,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **Alert content:** severity thresholds and SHA-256 dedupe (suppression window `PEACLOUD_ALERT_SUPPRESSION_SECONDS`, default 300) limit volume. Secret fields are stripped from payloads and the in-memory recent-alert buffer is capped at 500; file and webhook exports should use restrictive permissions.
 - **Webhook limits:** URLs must appear in `PEACLOUD_ALERT_WEBHOOKS` and delivery refuses when the list is empty. Signatures use the deployment-local shared `PEACLOUD_APPROVAL_SECRET` (HMAC-SHA256): anyone with the secret can produce a valid signature, rotation invalidates receivers until they are updated, and this is not a public-key signature, signed software release or third-party attestation. Terminate TLS and restrict egress at the network edge.
 - **Persistence:** `PEACLOUD_SCHEDULE_FILE` stores schedules and recorded runs as JSON; `PEACLOUD_ALERT_FILE` appends JSONL. Both should use restrictive permissions and a tested backup/restore path.
-- This is not SOC2 or any certification, not a production-readiness claim and not compliance assurance. There is still no real LLM/RAG, no hosted BYOC tier, no high-availability topology and no real provider write path.
+- This is not SOC2 or any certification, not a production-readiness claim and not compliance assurance. There is still no external LLM/RAG service, no hosted BYOC tier, no high-availability topology and no real provider write path.
 
 ## Resource context and view sharing security (Phase 11 core preview)
 
@@ -130,7 +131,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **Explicit discovery:** source definitions come from the `PEACLOUD_DISCOVERY_SOURCES` registry or explicit tenant-scoped registration. No credentials are invented, stored as secrets or returned by the plan, no account/project/context is contacted automatically, and the read-only plan only reports scopes and installed lazy-loaded read-adapter support. Plans grant no access and perform no provider writes.
 - **Role-gated sharing:** saved views are readable only to the owner, tenant-visible views or roles explicitly listed in `shared_with`; sharing never creates a public link or a cross-tenant surface. `share` and `claim` require `job:create` and remain tenant-scoped. Phase 15 adds explicit claim-to-role mapping and a centralized decision catalog; full native IdP interoperability remains out of scope.
 - **Read-only boundary:** all 11 endpoints are read-only with respect to providers. Discovery reuses the existing read-only inventory refresh only if a refresh is explicitly requested later; Phase 10 scheduling stays opt-in and checks remain manual by default.
-- **Retained limits:** no continuous compliance monitoring, autonomous operations, real LLM/RAG, hosted BYOC tier, public-key-signed software releases, SOC2/certification or production-readiness claim is made.
+- **Retained limits:** no continuous compliance monitoring, autonomous operations, external LLM/RAG service, hosted BYOC tier, public-key-signed software releases, SOC2/certification or production-readiness claim is made.
 
 ## Signed bundles and external engines security (Phase 12 core preview)
 
@@ -138,7 +139,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **Signature scope:** signatures cover **policy bundles only**, bound to the existing bundle content hash; they cannot authenticate code, container images or a software release. There is no certificate authority/CA chain, third-party endorsement, hosted trust authority or SOC2 evidence. A failed signature blocks applying that signature and blocks evaluation when `PEACLOUD_REQUIRE_BUNDLE_TIER` raises the gate above `community`; stale signatures downgrade the effective tier to `community`.
 - **Offline guarantees:** verification and trust-authority fetch planning are offline and read-only; the optional URL builds a plan with pinned checksums and performs no fetch. `cryptography` is an optional, lazily imported dependency (`requirements-trust.txt`); without it, signing/verification fails with a clear error while core PeaCloud and HMAC attestation remain usable.
 - **External engine boundary:** engines are opt-in, disabled by default and registered explicitly; OPA/Cedar/Custodian compatibility means calling an external service's API, not embedding an engine or executing untrusted code. URLs allow https hosts and http only on localhost/127.0.0.1, responses are size-bounded and findings are normalized deterministically. Only an explicit evaluate call sends a request; no endpoint polls providers, writes findings or starts automatic policy monitoring.
-- **Explicit non-claims:** no signed software releases or SBOM signing, no certification/CA/third-party endorsement, no embedded engine, no provider writes, no automatic monitoring, no hosted BYOC, no real LLM/RAG, no native IdP integration in Phase 12, no design-partner evidence and no production-readiness claim. Phase 15 maps already-verified claims but is not an IdP. Phase 10 scheduling remains opt-in and Phase 11 inference remains heuristic.
+- **Explicit non-claims:** no signed software releases or SBOM signing, no certification/CA/third-party endorsement, no embedded engine, no provider writes, no automatic monitoring, no hosted BYOC, no external LLM/RAG service, no native IdP integration in Phase 12, no design-partner evidence and no production-readiness claim. Phase 15 maps already-verified claims but is not an IdP. Phase 10 scheduling remains opt-in and Phase 11 inference remains heuristic.
 
 ## Credentialed guarded apply security (Phase 13 core preview)
 
@@ -148,7 +149,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **Capability and rollback limits:** AWS supports `tag_resource`/`start`/`stop`, Azure and GCP support `start`/`stop`, and Kubernetes supports no writes; resize and delete are unsupported everywhere. Rollback is best-effort inverse actions (`start` ↔ `stop`) and tag rollback requires prior tags supplied by the caller — it is not a guaranteed restore.
 - **Idempotency limit:** the record is keyed by `context['idempotency_key']` in-process only. It is not HA-safe and does not guarantee cloud-side dedupe: real cloud APIs may still have side effects.
 - **Audit and records:** every apply is captured in the existing tenant-scoped hash-chained audit trail; `provider_apply` additionally keeps a redacted local record list, clearable by an ops/test helper. This is an integrity trail, not SOC2 or compliance certification.
-- **Explicit non-claims:** no autonomous operations, hosted BYOC, signed software releases/SBOM signing, SOC2, real LLM/RAG, native SSO/SAML/SCIM integration in Phase 13, multi-worker HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence. Phase 15 maps externally verified claims but does not replace an IdP. Phase 10 scheduling stays opt-in, Phase 11 remains heuristic/read-only and Phase 12 signatures remain policy-bundle-only.
+- **Explicit non-claims:** no autonomous operations, hosted BYOC, signed software releases/SBOM signing, SOC2, external LLM/RAG service, native SSO/SAML/SCIM integration in Phase 13, multi-worker HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence. Phase 15 maps externally verified claims but does not replace an IdP. Phase 10 scheduling stays opt-in, Phase 11 remains heuristic/read-only and Phase 12 signatures remain policy-bundle-only.
 
 ## Cost proof security (Phase 14 core preview)
 
@@ -158,7 +159,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **No credentials, no live cloud calls:** the module performs no provider SDK call, network request or ambient credential access. It reads no billing API and stores no credentials. Sensitive-looking fields are redacted from reports and the evidence-pack `cost_proof` section.
 - **No autonomous apply:** rightsizing acceptance is a plan-only AWS tag handoff (`peacloud:rightsizing=accepted`) that never approves, executes, stops, resizes or deletes. Preview plans allow only Phase 13-supported actions with required tags, positive budget and `ttl_seconds <= 600`; verification relies on operator-supplied observed states, where teardown means stopped/terminated/deleted/absent, not proven destruction. `delivered_in_time` is wall-clock time from plan creation to verification, not provider-delivery measurement. No real environment is provisioned or destroyed.
 - **Storage and audit:** reconciliation, preview and case-study stores are process-local by default and are lost on restart. Phase 15 adds optional `PEACLOUD_COST_PROOF_FILE` JSON persistence plus explicit export/retention; it is not a database and has no cross-process locking. All seven original cost-proof API actions plus export/retention enter the existing hash-chained audit trail; evidence packs include a `cost_proof` section with no secrets.
-- **Explicit non-claims:** no default/database-backed cost-proof store, automatic monitoring, automatic provider state verification, real LLM/RAG, hosted BYOC, native SSO/SAML/SCIM, signed software releases, SOC2, production readiness or design-partner evidence. Savings remain `unclaimed` unless separately verified and supplied by an operator.
+- **Explicit non-claims:** no default/database-backed cost-proof store, automatic monitoring, automatic provider state verification, external LLM/RAG service, hosted BYOC, native SSO/SAML/SCIM, signed software releases, SOC2, production readiness or design-partner evidence. Savings remain `unclaimed` unless separately verified and supplied by an operator.
 
 ## Enterprise identity and persistence security (Phase 15 core preview)
 
@@ -168,6 +169,15 @@ Permissions are enforced server-side through `require_permission(...)`:
 - **Optional files:** `PEACLOUD_IDENTITY_FILE`, `PEACLOUD_TENANT_FILE` and `PEACLOUD_COST_PROOF_FILE` default to process-local memory, write atomic tenant-keyed JSON, and tolerate missing/corrupt files by starting empty. Restrict permissions, back them up and test restores; there is no transactional database or multi-process locking.
 - **Postgres scaffold:** `migrations/001_init.sql` is verified statically by API/CLI only. PeaCloud opens no database connection and applies nothing; operator apply needs a DSN, `--confirm-copy` and local `psycopg` after testing on a copy of live data. Runtime database isolation is not claimed until then.
 - **Explicit non-claims:** no hosted BYOC, native IdP interoperability, live SCIM provisioning, signed software release/SBOM signing, SOC2, autonomous operation, automatic monitoring or production-readiness guarantee. Phase 12 signatures still cover policy bundles only, and `PEACLOUD_APPROVAL_SECRET` remains a deployment-local HMAC secret, not a release-signing key.
+
+## Governed intelligence security (Phase 16 core preview)
+
+- **No model, network or credentials:** retrieval is deterministic and extractive over operator-allowlisted local files. PeaCloud performs no external LLM call, embedding/tokenizer download, vector-database write, IdP fetch or provider call, and never reads or invents cloud credentials. Token/USD numbers are local estimates only.
+- **Input and document gates:** `app.ask.parse_question` plus explicit prompt-injection/SQL/command patterns block unsafe questions with a safe refusal. Document lines matching secret assignment or instruction-like patterns are replaced before chunking, so redaction applies to retrieved excerpts and citations. Unmatched safe questions use the deterministic Phase 5 fallback.
+- **Tenant boundary:** source descriptors and retrieval filter by exact source tenant and `Principal.tenant`. Request bodies cannot supply a tenant for intelligence query/proposal routes; cross-tenant documents are never read for the caller.
+- **Proposal boundary:** `intelligence_propose` requires `job:create` and an HMAC approval token bound to canonical arguments, tenant, subject and expiry. It creates a Phase 6 plan only (`executed=false`, `autonomous=false`); high/critical step kinds are rejected and the existing approve/confirm/risk/adapter gates remain authoritative. No autonomous remediation is implemented.
+- **Audit and storage:** every MCP tool call and approval issuance appends a tenant-scoped hash-chain event with tool name, argument hash, read-only flag and expiry metadata. Raw prompts, arguments and tokens are never logged. `PEACLOUD_INTELLIGENCE_FILE` is optional single-process tenant-keyed JSON for the last eval result; it is not a database and has no cross-process locking.
+- **Explicit non-claims:** no external LLM/RAG service, hosted BYOC, signed software release/SBOM signing, SOC2 certification, autonomous action, automatic monitoring or production-readiness claim. Phase 12 signatures still cover policy bundles only and `PEACLOUD_APPROVAL_SECRET` remains a deployment-local HMAC secret, not a release-signing key.
 
 ## Current limitations
 
@@ -183,7 +193,7 @@ Permissions are enforced server-side through `require_permission(...)`:
 - Saved-view sharing is tenant-scoped and role-gated, not a public link or hosted collaboration service. Phase 15 adds explicit claim-to-role mapping and a decision catalog; native SSO/SAML/SCIM interoperability remains open.
 - Phase 12 signatures protect policy bundles only with locally managed Ed25519 keys; there is no signed software release/SBOM signing, certificate/CA, third-party endorsement or hosted trust authority, and public-key operations need optional `cryptography`.
 - External engines are explicit opt-in service calls with no embedded engine binary, no automatic policy monitoring and no provider writes; the only egress is an allowlisted endpoint on explicit evaluation.
-- No real LLM/RAG, hosted BYOC tier, multi-worker HA-safe scheduling or HA-safe provider idempotency, native SSO/SAML/SCIM integration, signed software releases/SBOM signing, SOC2 certification or design-partner production evidence exists; IAM revocation is not detected instantaneously. Phase 15 maps externally verified claims but does not replace an IdP.
+- No external LLM/RAG service, hosted BYOC tier, multi-worker HA-safe scheduling or HA-safe provider idempotency, native SSO/SAML/SCIM integration, signed software releases/SBOM signing, SOC2 certification or design-partner production evidence exists; IAM revocation is not detected instantaneously. Phase 16 ships local extractive retrieval only. Phase 15 maps externally verified claims but does not replace an IdP.
 - Cost-proof reconciliation, preview and case-study stores are process-local by default; Phase 15 adds opt-in single-process JSON persistence, not a database. Reconciliation consumes operator-supplied FOCUS rows only, rightsizing acceptance is plan-only and preview verification uses operator-supplied observed states — there is no automatic provider state verification, live environment provisioning or measured provider delivery time.
 
 ## Production checklist
@@ -219,3 +229,4 @@ Permissions are enforced server-side through `require_permission(...)`:
 29. Place `PEACLOUD_IDENTITY_FILE`, `PEACLOUD_TENANT_FILE` and `PEACLOUD_COST_PROOF_FILE` on restricted, backed-up storage with a tested restore if they are set; unset means process-local memory with no cross-process locking.
 30. Review tenant lifecycle events in the hash-chained audit trail; keep `confirm=true` deliberate for delete, archive exports before disable/delete, and treat the RBAC decision catalog as inspection only because route-level permissions remain authoritative.
 31. Treat `migrations/001_init.sql` as an offline scaffold: run `python scripts/migrate_postgres.py --verify` in CI, apply only to a tested copy with an explicit DSN and `--confirm-copy`, and do not claim database-enforced isolation until that operator step is complete.
+32. Review every `PEACLOUD_INTELLIGENCE_SOURCES` entry for tenant, path and content before enabling retrieval; keep files read-only to the service and out of untrusted directories. Run `pea intelligence-eval-run` (or `POST /api/intelligence/eval/run`) in CI and treat exit `2` or `gates.release=false` as a release blocker. Keep `PEACLOUD_INTELLIGENCE_FILE` on restricted, backed-up storage if set; unset means the last eval result is process-local only.

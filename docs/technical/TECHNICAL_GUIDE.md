@@ -1,4 +1,4 @@
-# Technical Guide — v0.33.0
+# Technical Guide — v0.34.0
 
 ## Components
 
@@ -102,7 +102,15 @@ Catalog plan → approval gate → execute (dry-run default) → optional admin-
 
 ## Governed agent execution model
 
-Read-only by default: seven MCP tools only observe tenant data. The only mutation, `create_workflow`, is allowlisted, requires `job:create` and an HMAC approval token bound to the exact canonical arguments, tool, tenant, subject and expiry; verification is constant-time. A missing/invalid token returns HTTP 428 with `detail` plus `requirements`, and tool permission failures return 403. Runbook and marketplace proposals are offline workflow plans (`approval_required: true`, `executed: false`); plugin entrypoints are never imported. There is no LLM/RAG and no network access in the agent surface; Phase 6 adds the separate guarded apply path below.
+At Phase 5, read-only by default: seven MCP tools only observe tenant data. The only mutation, `create_workflow`, is allowlisted, requires `job:create` and an HMAC approval token bound to the exact canonical arguments, tool, tenant, subject and expiry; verification is constant-time. A missing/invalid token returns HTTP 428 with `detail` plus `requirements`, and tool permission failures return 403. Runbook and marketplace proposals are offline workflow plans (`approval_required: true`, `executed: false`); plugin entrypoints are never imported. Phase 16 adds four local-intelligence tools without network access or an external model; the separate guarded apply path remains below.
+
+## Governed intelligence execution model (Phase 16)
+
+`app/governed_intelligence.py` reads only exact text/markdown files listed in `PEACLOUD_INTELLIGENCE_SOURCES`. Every entry requires a name, path and one explicit tenant; wildcards are rejected. Files are read with UTF-8, split into local chunks, and secret-like or instruction-like lines are replaced with `[redacted by policy]` before retrieval. No directory discovery, tokenizer/model download, external LLM, vector database, credential read or network call occurs.
+
+`query()` first screens the question with the deterministic `app.ask` parser plus explicit prompt-injection/SQL/command patterns. Unsafe questions return a safe refusal; safe questions retrieve only chunks whose source tenant equals `Principal.tenant`, rank them by deterministic term overlap and return cited excerpts with source, tenant, chunk index and checksum. If no chunk matches, the existing `app.ask.answer()` fallback answers without a model. Token and USD estimates are local guardrails controlled by `PEACLOUD_INTELLIGENCE_TOKEN_BUDGET`, `MAX_CHUNKS`, `MAX_SOURCES` and `USD_PER_1K_TOKENS`; no spend is incurred.
+
+`intelligence_propose` requires `job:create` and the same HMAC approval token bound to exact arguments, tenant, subject and expiry. It validates a small step allowlist, creates a Phase 6 apply plan with a fingerprint, and returns `status=planned`, `executed=false` and `autonomous=false`. It never calls `execute_plan`; approval, `confirm=true`, risk/role gates and Phase 13 adapter gates remain authoritative. `/api/mcp/call`, `/api/mcp/approvals` and all Phase 16 routes append hash-chained audit events with tool name, argument hash, read-only flag and expiry metadata only—never raw prompts, arguments or tokens. `POST /api/intelligence/eval/run` runs deterministic offline cases and `pea intelligence-eval-run` exits non-zero when a case fails. `PEACLOUD_INTELLIGENCE_FILE` optionally stores the last eval result via the tenant-keyed atomic JSON store; unset means process-local memory.
 
 ## Guarded apply execution model
 
@@ -136,7 +144,7 @@ A real write requires every gate: an existing apply approval token (HMAC with th
 - **Preview plan:** `plan_preview` accepts only actions supported by the Phase 13 capability matrix for the named provider, requires tags `peacloud:preview=true` and `peacloud:owner=<name>` on every resource, a positive `max_monthly_usd`, an idempotency key and `1 <= ttl_seconds <= 600`. It returns a guarded apply plan plus a proof record with a 600-second budget; no environment is provisioned.
 - **Preview verification:** `verify_preview` takes operator-supplied `observed_states` for every planned resource. Teardown states are `stopped`/`terminated`/`deleted`/`absent` and mean observed stopped or absent, **not** proven destruction. `delivered_in_time` is elapsed wall-clock time from plan creation to verification, not measured provider delivery time. The proof records `duration_seconds`, `passed`, status and evidence hash.
 - **Case studies:** `build_case_study` requires an existing stored reconciliation (`reconciliation_id`) and at least one assumption; it copies the report's source, cost basis, expected source and totals. `savings_claim_status` is `unclaimed` unless an operator supplies a separately verified `verified_savings_usd`. No export, savings figure or provider-console proof is bundled and no numbers are invented.
-- **Audit and evidence:** all seven cost-proof API actions enter the existing hash-chained audit trail with redacted details. `evidence_snapshot` supplies a detached `cost_proof` section for `peacloud-evidence-pack-v1`; packs include no secrets. HMAC is deployment-local and is not certification, a signed release or production readiness. No automatic monitoring, real LLM/RAG, hosted BYOC, full IdP interoperability certification or automatic provider state verification is implemented. Phase 15 adds opt-in persistence, explicit export/retention and claim mapping without changing the cost gate.
+- **Audit and evidence:** all seven cost-proof API actions enter the existing hash-chained audit trail with redacted details. `evidence_snapshot` supplies a detached `cost_proof` section for `peacloud-evidence-pack-v1`; packs include no secrets. HMAC is deployment-local and is not certification, a signed release or production readiness. No automatic monitoring, external LLM/RAG service, hosted BYOC, full IdP interoperability certification or automatic provider state verification is implemented. Phase 15 adds opt-in persistence, explicit export/retention and claim mapping without changing the cost gate.
 
 ## Enterprise identity and persistence execution model (Phase 15)
 

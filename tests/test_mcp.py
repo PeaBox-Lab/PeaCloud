@@ -62,7 +62,7 @@ def test_list_tools_and_permission_filtering():
 
     assert set(names) == set(mcp.BUILTIN_TOOL_NAMES)
     assert names[0] == 'inventory_list'
-    assert names[-1] == 'create_workflow'
+    assert names[-1] == 'intelligence_propose'
     assert all('handler' not in tool for tool in tools)
 
     readable = [
@@ -74,8 +74,9 @@ def test_list_tools_and_permission_filtering():
         for tool in mcp.tool_registry.list_tools(frozenset({'job:create'}))
     ]
     assert 'inventory_list' in readable
+    assert 'intelligence_query' in readable
     assert 'create_workflow' not in readable
-    assert writable == ['create_workflow']
+    assert writable == ['create_workflow', 'intelligence_propose']
 
 
 def test_describe_omits_handler():

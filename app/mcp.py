@@ -235,6 +235,37 @@ def _create_workflow(arguments: dict, tenant: str, principal) -> dict:
     return workflow.to_dict() if hasattr(workflow, 'to_dict') else dict(workflow)
 
 
+def _intelligence_sources(arguments: dict, tenant: str, principal) -> list[dict]:
+    # Imported lazily so the governed-intelligence module can reuse apply/mcp.
+    from app import governed_intelligence
+    return governed_intelligence.source_descriptors(
+        tenant, arguments.get('sources')
+    )
+
+
+def _intelligence_query(arguments: dict, tenant: str, principal) -> dict:
+    from app import governed_intelligence
+    return governed_intelligence.query(
+        arguments.get('question', ''), tenant, arguments.get('sources')
+    )
+
+
+def _intelligence_evaluate(arguments: dict, tenant: str, principal) -> dict:
+    from app import governed_intelligence
+    return governed_intelligence.evaluate(tenant)
+
+
+def _intelligence_propose(arguments: dict, tenant: str, principal) -> dict:
+    from app import governed_intelligence
+    return governed_intelligence.propose(
+        tenant,
+        arguments.get('name', ''),
+        arguments.get('steps', []),
+        arguments.get('context', {}),
+        arguments.get('question_hash'),
+    )
+
+
 _BUILTIN_TOOLS = (
     Tool(
         name='inventory_list',
@@ -285,6 +316,32 @@ _BUILTIN_TOOLS = (
         handler=_create_workflow,
         read_only=False,
         allowlist_reason='creates an offline planned workflow; no provider writes',
+    ),
+    Tool(
+        name='intelligence_sources',
+        description='List tenant-allowlisted local documents without returning contents.',
+        permission='resources:read',
+        handler=_intelligence_sources,
+    ),
+    Tool(
+        name='intelligence_query',
+        description='Answer a read-only question from tenant-allowlisted local documents.',
+        permission='resources:read',
+        handler=_intelligence_query,
+    ),
+    Tool(
+        name='intelligence_evaluate',
+        description='Run the deterministic offline governance and red-team eval suite.',
+        permission='audit:read',
+        handler=_intelligence_evaluate,
+    ),
+    Tool(
+        name='intelligence_propose',
+        description='Create an offline apply plan from an intelligence proposal; never executes.',
+        permission='job:create',
+        handler=_intelligence_propose,
+        read_only=False,
+        allowlist_reason='creates a planned apply proposal; normal approval and risk gates still apply',
     ),
 )
 BUILTIN_TOOL_NAMES = frozenset(tool.name for tool in _BUILTIN_TOOLS)

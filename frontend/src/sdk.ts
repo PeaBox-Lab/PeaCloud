@@ -416,6 +416,54 @@ export class PeaCloudClient {
       method: 'POST', body: JSON.stringify({ retention_days: retentionDays }),
     });
   }
+
+  intelligenceStatus(): Promise<Record<string, unknown>> {
+    return this.request('/api/intelligence/status');
+  }
+
+  intelligenceSources(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/intelligence/sources');
+  }
+
+  intelligenceTools(): Promise<Record<string, unknown>[]> {
+    return this.request('/api/intelligence/tools');
+  }
+
+  intelligenceQuery(
+    question: string, sources?: string[]
+  ): Promise<Record<string, unknown>> {
+    return this.request('/api/intelligence/query', {
+      method: 'POST',
+      body: JSON.stringify({ question, ...(sources ? { sources } : {}) }),
+    });
+  }
+
+  intelligenceProposal(
+    name: string,
+    steps: Record<string, unknown>[],
+    context: Record<string, unknown> = {},
+    questionHash?: string,
+    approvalToken?: string
+  ): Promise<Record<string, unknown>> {
+    return this.request('/api/intelligence/propose', {
+      method: 'POST',
+      body: JSON.stringify({
+        name, steps, context,
+        ...(questionHash ? { question_hash: questionHash } : {}),
+        ...(approvalToken ? { approval_token: approvalToken } : {}),
+      }),
+    });
+  }
+
+  intelligenceEval(): Promise<Record<string, unknown>> {
+    return this.request('/api/intelligence/eval');
+  }
+
+  runIntelligenceEval(): Promise<Record<string, unknown>> {
+    return this.request('/api/intelligence/eval/run', {
+      method: 'POST', body: '{}',
+    });
+  }
 }
 
 export default PeaCloudClient;

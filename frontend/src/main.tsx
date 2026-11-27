@@ -145,6 +145,13 @@ function App() {
   const [runbookList, setRunbookList] = useState<any[]>([]);
   const [proposalEvidence, setProposalEvidence] = useState('{"rule":"idle","resource_id":"vm-1"}');
   const [proposal, setProposal] = useState<any>(null);
+  const [intelligenceStatus, setIntelligenceStatus] = useState<any>(null);
+  const [intelligenceSources, setIntelligenceSources] = useState<any[]>([]);
+  const [intelligenceQuestion, setIntelligenceQuestion] = useState('what does our cost runbook say about tags?');
+  const [intelligenceAnswer, setIntelligenceAnswer] = useState<any>(null);
+  const [intelligenceSteps, setIntelligenceSteps] = useState('[{"id":"s1","kind":"tag_resource","target":"vm-1","payload":{"owner":"api"}}]');
+  const [intelligenceProposal, setIntelligenceProposal] = useState<any>(null);
+  const [intelligenceEval, setIntelligenceEval] = useState<any>(null);
   const [pluginList, setPluginList] = useState<any[]>([]);
   const [installPlan, setInstallPlan] = useState<any>(null);
   const [modeList, setModeList] = useState<any[]>([]);
@@ -645,6 +652,55 @@ function App() {
     } catch (e: any) { notify(e.message, true); }
   }
 
+  async function loadIntelligence() {
+    try {
+      const [statusView, sourcesView, evalView] = await Promise.all([
+        sdk.intelligenceStatus(),
+        sdk.intelligenceSources(),
+        can('audit:read') ? sdk.intelligenceEval() : Promise.resolve(null)
+      ]);
+      setIntelligenceStatus(statusView);
+      setIntelligenceSources(sourcesView || []);
+      setIntelligenceEval(evalView);
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function askIntelligence() {
+    try {
+      setIntelligenceAnswer(await sdk.intelligenceQuery(intelligenceQuestion));
+      setError('');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function runIntelligenceEval() {
+    try {
+      setIntelligenceEval(await sdk.runIntelligenceEval());
+      notify('Offline governance evaluation completed');
+    } catch (e: any) { notify(e.message, true); }
+  }
+
+  async function proposeIntelligence() {
+    try {
+      const steps = JSON.parse(intelligenceSteps || '[]');
+      const name = 'intelligence-tag-proposal';
+      const args = { name, steps, context: {}, question_hash: null };
+      let approvalToken: string | undefined;
+      if (can('job:create')) {
+        const approval = await api('/api/mcp/approvals', {
+          method: 'POST',
+          body: JSON.stringify({ tool: 'intelligence_propose', arguments: args })
+        });
+        approvalToken = approval.token;
+      }
+      setIntelligenceProposal(await sdk.intelligenceProposal(
+        name, steps, {}, undefined, approvalToken
+      ));
+      notify('Intelligence proposal planned (never executed)');
+      await loadIntelligence();
+    } catch (e: any) { notify(e.message, true); }
+  }
+
   async function createInstallPlan(name: string) {
     try {
       setInstallPlan(await api('/api/marketplace/install-plan', {
@@ -1084,7 +1140,7 @@ function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><Cloud />PeaCloud <small>v0.33.0</small></div>
+        <div className="brand"><Cloud />PeaCloud <small>v0.34.0</small></div>
         {visibleNav.map(([name, Icon]: any) => (
           <button key={name} className={page === name ? 'on' : ''} onClick={() => setPage(name)}>
             <Icon size={18} />{name}
@@ -1470,6 +1526,62 @@ function App() {
                 <pre className="details">{JSON.stringify(agentAnswer.data, null, 2)}</pre>
               </div>
             )}
+
+            <h3>Governed intelligence</h3>
+            <p className="hint">Local extractive retrieval over allowlisted documents. No external model, network call, autonomous action or provider write. Unsafe questions fall back to a safety refusal; unanswered questions use the deterministic agent.</p>
+            <div className="actions">
+              <button onClick={loadIntelligence}><RefreshCw size={15} /> Load status</button>
+              {can('audit:read') && <button onClick={runIntelligenceEval}><ShieldCheck size={15} /> Run eval gate</button>}
+            </div>
+            {intelligenceStatus && (
+              <pre className="details">{JSON.stringify({
+                mode: intelligenceStatus.mode,
+                model: intelligenceStatus.model,
+                remote_model: intelligenceStatus.remote_model,
+                autonomous: intelligenceStatus.autonomous,
+                budget: intelligenceStatus.budget,
+                tools: intelligenceStatus.tools,
+                last_eval_passed: intelligenceStatus.last_eval?.passed ?? null
+              }, null, 2)}</pre>
+            )}
+            <table className="data-table">
+              <thead><tr><th>Source</th><th>Tenant</th><th>Status</th><th>Chunks</th><th>Checksum</th></tr></thead>
+              <tbody>
+                {intelligenceSources.map((source) => (
+                  <tr key={source.name}>
+                    <td>{source.name}</td><td>{source.tenant}</td><td>{source.status}</td>
+                    <td>{source.chunks}</td><td className="details">{String(source.checksum || '').slice(0, 12)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="enqueue-row">
+              <input value={intelligenceQuestion} onChange={(e) => setIntelligenceQuestion(e.target.value)} aria-label="Intelligence question" placeholder="Ask about an allowlisted document" />
+              <button onClick={askIntelligence}><Sparkles size={15} /> Retrieve</button>
+            </div>
+            {intelligenceAnswer && (
+              <div className="query-result">
+                <p className="hint">{intelligenceAnswer.intent} · fallback: {String(intelligenceAnswer.fallback)} · tokens: {intelligenceAnswer.token_estimate}</p>
+                <p>{intelligenceAnswer.answer}</p>
+                {intelligenceAnswer.citations?.length > 0 && (
+                  <pre className="details">{JSON.stringify(intelligenceAnswer.citations, null, 2)}</pre>
+                )}
+              </div>
+            )}
+            {intelligenceEval && (
+              <div className="query-result">
+                <p className="hint">eval · passed: {String(intelligenceEval.passed)} · {intelligenceEval.passed_count}/{intelligenceEval.case_count} cases</p>
+                <pre className="details">{JSON.stringify(intelligenceEval.cases, null, 2)}</pre>
+              </div>
+            )}
+            {can('job:create') && (
+              <>
+                <h4>Approval-gated proposal</h4>
+                <textarea className="sql-input" value={intelligenceSteps} onChange={(e) => setIntelligenceSteps(e.target.value)} rows={3} spellCheck={false} aria-label="Intelligence proposal steps JSON" />
+                <div className="actions"><button onClick={proposeIntelligence}><Play size={15} /> Plan proposal (never execute)</button></div>
+              </>
+            )}
+            {intelligenceProposal && <pre className="details">{JSON.stringify(intelligenceProposal, null, 2)}</pre>}
 
             <h3>MCP tools</h3>
             <table className="data-table">
@@ -2257,7 +2369,7 @@ function App() {
               </div>
             </label>
             <p className="hint"><KeyRound size={14} /> In production, set <code>PEACLOUD_JWT_SECRET</code> on the server and paste a signed JWT here. Dev headers are rejected unless <code>PEACLOUD_DEV_MODE=true</code>.</p>
-            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.33.0</b></p>
+            <p className="hint">Role: <b>{role}</b> · Tenant: <b>{tenant}</b> · Version: <b>0.34.0</b></p>
           </section>
         )}
       </main>

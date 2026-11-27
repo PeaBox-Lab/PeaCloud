@@ -752,3 +752,63 @@ class PeaCloudClient:
         return self._request('POST', 'cost-proof/retention', json_body={
             'retention_days': retention_days,
         })
+
+    def intelligence_status(self) -> Dict[str, Any]:
+        return self._request('GET', 'intelligence/status')
+
+    def intelligence_sources(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'intelligence/sources')
+
+    def intelligence_tools(self) -> List[Dict[str, Any]]:
+        return self._request('GET', 'intelligence/tools')
+
+    def intelligence_query(
+        self, question: str, sources: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {'question': question}
+        if sources is not None:
+            body['sources'] = sources
+        return self._request('POST', 'intelligence/query', json_body=body)
+
+    def intelligence_proposal(
+        self,
+        name: str,
+        steps: List[Dict[str, Any]],
+        context: Optional[Dict[str, Any]] = None,
+        question_hash: Optional[str] = None,
+        approval_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            'name': name,
+            'steps': steps,
+            'context': context or {},
+        }
+        if question_hash:
+            body['question_hash'] = question_hash
+        if approval_token:
+            body['approval_token'] = approval_token
+        return self._request('POST', 'intelligence/propose', json_body=body)
+
+    def issue_intelligence_approval(
+        self,
+        name: str,
+        steps: List[Dict[str, Any]],
+        context: Optional[Dict[str, Any]] = None,
+        question_hash: Optional[str] = None,
+        ttl_seconds: int = 300,
+    ) -> Dict[str, Any]:
+        arguments: Dict[str, Any] = {
+            'name': name,
+            'steps': steps,
+            'context': context or {},
+            'question_hash': question_hash,
+        }
+        return self.issue_mcp_approval(
+            'intelligence_propose', arguments, ttl_seconds=ttl_seconds,
+        )
+
+    def intelligence_eval(self) -> Dict[str, Any]:
+        return self._request('GET', 'intelligence/eval')
+
+    def run_intelligence_eval(self) -> Dict[str, Any]:
+        return self._request('POST', 'intelligence/eval/run', json_body={})

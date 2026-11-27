@@ -1,4 +1,4 @@
-# Deployment Guide — v0.33.0
+# Deployment Guide — v0.34.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. `migrations/001_init.sql` is a new offline Phase 15 scaffold, not the historical runtime database layer. This file is the current guide.
 
@@ -29,7 +29,7 @@ Compose starts Redis, API, workers and the Vite GUI. `PEACLOUD_DEV_MODE=true` is
 
 ## Governed agent surface (Phase 5 core preview)
 
-The MCP tools, ask, runbook and marketplace endpoints are deterministic and offline — no LLM/RAG, no network calls and no provider writes. All MCP tools are read-only except allowlisted `create_workflow`, which needs `job:create` plus a valid approval token; missing/invalid approval returns HTTP 428. Runbook and plugin install proposals are unexecuted plans. Only the `local` deployment mode is `deployment_ready`; `byoc`, `hosted` and `msp` are roadmap/template-only with documented gaps. This is a preview, not a production-readiness claim.
+The MCP tools, ask, runbook and marketplace endpoints are deterministic; Phase 16 adds local extractive retrieval over allowlisted files. There is no external LLM, network call or provider write. Twelve built-ins are read-only except allowlisted `create_workflow` and `intelligence_propose`, which need `job:create` plus a valid approval token; missing/invalid approval returns HTTP 428. Runbook, plugin install and intelligence proposals are unexecuted plans. Only the `local` deployment mode is `deployment_ready`; `byoc`, `hosted` and `msp` are roadmap/template-only with documented gaps. This is a preview, not a production-readiness claim.
 
 ## Guarded apply and audit chain (Phase 6 core preview)
 
@@ -68,7 +68,7 @@ The MCP tools, ask, runbook and marketplace endpoints are deterministic and offl
 - **Durable files:** `PEACLOUD_SCHEDULE_FILE` persists schedules and runs as JSON and `PEACLOUD_ALERT_FILE` appends alerts as JSONL; both are in-memory when unset. Place them on persistent storage with restrictive permissions, include them in backups and document a restore test. `PEACLOUD_ALERT_SUPPRESSION_SECONDS` (default 300) controls SHA-256 dedupe and the in-memory alert buffer is capped at 500.
 - **Webhook allowlisting and rotation:** set `PEACLOUD_ALERT_WEBHOOKS` to a JSON list of approved URLs; delivery refuses when no URL is configured. Payloads are signed with HMAC-SHA256 using the existing `PEACLOUD_APPROVAL_SECRET` and secret fields are stripped. Terminate TLS and restrict egress at the proxy. Rotating `PEACLOUD_APPROVAL_SECRET` also invalidates webhook signatures until receivers are updated, in addition to its effect on MCP/apply tokens and attestations.
 - **Single-flight caveat:** single-flight and backoff are per tenant/schedule within one process. With multiple API workers running the loop, each worker can fire the same due schedule; keep the daemon loop on one worker until multi-worker HA-safe scheduling exists, or coordinate ticks externally.
-- **Scope:** opt-in automation of read-only checks only — not production readiness, SOC2, signed releases, hosted BYOC, real LLM/RAG, external policy engines or provider writes.
+- **Scope:** opt-in automation of read-only checks only — not production readiness, SOC2, signed releases, hosted BYOC, external LLM/RAG service, external policy engines or provider writes.
 
 ## Resource context and view sharing (Phase 11 core preview)
 
@@ -98,7 +98,7 @@ This is the first phase that permits real provider writes, and only under every 
 - **Protect the approval secret:** `PEACLOUD_APPROVAL_SECRET` signs apply approval tokens; keep one stable value across all API workers, restrict access and never log it. Rotating it invalidates outstanding tokens and deployment-local attestations.
 - **Use idempotency keys and run one worker:** pass `context.idempotency_key` on plan creation (`apply-plan --context '{"idempotency_key":"..."}'`). The record is in-process only, not HA-safe and does not guarantee cloud-side dedupe; real cloud APIs may still have side effects. Do not run multiple workers against the same scope until HA-safe idempotency exists. Rollback is best-effort inverse actions (`start` ↔ `stop`), and tag rollback needs prior tags supplied by the caller.
 - **Audit and records:** every apply continues into the hash-chained audit trail (`PEACLOUD_AUDIT_CHAIN_FILE` for durability, `pea audit-chain-verify` in CI). `GET /api/provider-apply/records` returns redacted local records and `POST /api/provider-apply/records/clear` clears records plus in-process idempotency entries (test/ops helper); restrict both paths and protect any exported records.
-- **Retained gaps:** no hosted BYOC, signed software releases/SBOM signing, SOC2, real LLM/RAG, native SSO/SAML/SCIM integration, HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence; Phase 10 scheduling remains opt-in, Phase 11 stays heuristic/read-only, Phase 12 signatures stay bundle-only and Phase 15 maps already-verified claims without replacing an IdP.
+- **Retained gaps:** no hosted BYOC, signed software releases/SBOM signing, SOC2, external LLM/RAG service, native SSO/SAML/SCIM integration, HA-safe idempotency, automatic monitoring, production readiness or design-partner evidence; Phase 10 scheduling remains opt-in, Phase 11 stays heuristic/read-only, Phase 12 signatures stay bundle-only, Phase 15 maps already-verified claims without replacing an IdP and Phase 16 is local extractive retrieval only.
 
 ## Cost proof and CI cost gates (Phase 14 core preview)
 
@@ -118,6 +118,13 @@ This is the first phase that permits real provider writes, and only under every 
 - **RBAC decisions:** `GET /api/rbac/policies` and `POST /api/rbac/decisions` expose deterministic view/share/bundle/tenant decisions for inspection. They do not replace route-level `require_permission` dependencies.
 - **Offline database scaffold:** run `python scripts/migrate_postgres.py --verify` (or `POST /api/postgres/migration/verify`) in CI to check tenant columns, RLS policies and checksum. PeaCloud opens no database connection. `--apply` requires an explicit DSN, `--confirm-copy` and local `psycopg`; test on a copy of live data first. Runtime storage remains Redis, in-memory and optional JSON files. There is no silent production migration, hosted BYOC, native IdP integration, signed release, SOC2 or production-readiness claim.
 
+## Governed intelligence (Phase 16 core preview)
+
+- **List sources explicitly:** set `PEACLOUD_INTELLIGENCE_SOURCES` to a JSON list of `{name, tenant, path, kind}` objects. PeaCloud reads only those exact UTF-8 files and rejects wildcard tenants; keep files read-only to the service and out of untrusted directories. There is no discovery, network fetch, external model, tokenizer download or credential use.
+- **Use the safety gates:** `POST /api/intelligence/query` (`resources:read`) blocks prompt-injection and SQL/command patterns, retrieves only the caller's tenant chunks, redacts secret-like and instruction-like lines, and returns citations. Unmatched questions fall back to the deterministic `POST /api/ask` engine. Token/USD guardrails come from `PEACLOUD_INTELLIGENCE_TOKEN_BUDGET`, `MAX_CHUNKS`, `MAX_SOURCES` and `USD_PER_1K_TOKENS`; no paid model is called.
+- **Keep proposals plan-only:** issue a `POST /api/mcp/approvals` token for `intelligence_propose` with exact arguments, then call `POST /api/intelligence/propose` (`job:create`). It creates a Phase 6 apply plan with `executed=false` and never executes; the normal approval, `confirm=true`, risk/role and Phase 13 adapter gates remain authoritative. Every tool call and approval issuance enters the hash-chained audit trail with an argument hash, never raw prompts or tokens.
+- **Gate releases offline:** run `pea intelligence-eval-run` or `POST /api/intelligence/eval/run` in CI; exit `2` or `passed=false` blocks a release. `PEACLOUD_INTELLIGENCE_FILE` optionally persists the last eval result as tenant-keyed JSON on restricted, backed-up storage; unset means in-memory only. No autonomous operation, hosted BYOC, signed release or production-readiness claim is made.
+
 ## Known gaps before internet exposure
 
 - The base audit store is in-memory; JSON/CSV export (`GET /api/audit/export`) is tenant-scoped but not durable. Phase 6 adds a separate hash-chained export with optional file persistence, not a durable database audit store.
@@ -125,7 +132,7 @@ This is the first phase that permits real provider writes, and only under every 
 - No native SSO/SAML/SCIM IdP integration or external secret manager integration yet. Phase 15 maps claims already verified by an IdP/gateway but fetches no discovery documents and contacts no SCIM endpoint. Quota policies are config-only (`PEACLOUD_QUOTAS`).
 - The built-in apply adapters have no side effects: `dry-run` has no effects, `local-log` records locally only and `provider-stub` refuses. Phase 13 `provider-*` adapters can make narrow real writes only behind the full gate chain; self-service execution still cannot apply to a provider.
 - No hosted BYOC tier or MSP operations; those deployment modes are templates only. No high-availability (HA) topology is defined.
-- No real LLM/RAG over org documents; agent answers and proposals are deterministic/offline.
+- No external LLM/RAG service over org documents; Phase 16 agent answers use local extractive retrieval or the deterministic fallback, and proposals remain offline plans.
 - No signed releases, SBOM signing or SOC2-ready controls/certification.
 - No three design partners running PeaCloud in production.
 - No continuous automatic drift monitoring (opt-in schedules run existing read-only checks only), embedded OPA/Cedar/Custodian engine, hosted trust authority or signed software release/SBOM signing; Phase 12 adds opt-in Ed25519 signatures for policy bundles only and opt-in external engine API calls, both explicit and read-only. Deployment-local HMAC attestation remains the default; snapshots, diffs, drift checks, ownership maps, views, local declarative bundles and evidence packs stay explicit, offline and read-only by default.
