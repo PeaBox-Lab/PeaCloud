@@ -36,11 +36,11 @@ services:
   frontend:
     image: node:20-alpine
     working_dir: /app
-    volumes: ["./frontend:/app"]
+    volumes: ["./frontend:/app", "/app/node_modules"]
     ports: ["5173:5173"]
     environment:
       VITE_API_PROXY: http://api:8000
-    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    command: ["sh", "-c", "npm install --no-package-lock && npm run dev -- --host 0.0.0.0"]
     depends_on: [api]
 
 volumes:

@@ -91,7 +91,7 @@ Open:
 | OpenAPI schema | <http://localhost:8000/openapi.json> | Machine-readable API contract |
 | Metrics | <http://localhost:8000/api/metrics> | Requires `metrics:read` |
 
-Compose starts Redis, the API, two workers, and the Vite GUI dev server.
+Compose starts Redis, the API, two workers, and the Vite GUI dev server. The first build downloads base images and dependencies, so it can take a few minutes. `.dockerignore` excludes local `node_modules`, virtual environments, and caches from the image build context; the frontend container keeps its own Linux `node_modules` in an anonymous volume so a Windows-installed `node_modules` cannot break Vite inside Docker.
 
 Useful commands:
 
@@ -458,6 +458,9 @@ On Windows PowerShell, use `$env:PYTHONPATH='.'` before `pytest` and the Python 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `start.bat` window opens and vanishes | Docker Desktop was stopped, or a setup step failed | The script now prints a fallback/error message and pauses. Start Docker Desktop and retry, or watch the console output |
+| Docker build fails with `invalid file request frontend/node_modules/...` | Windows `node_modules` entries entered the build context | Fixed by `.dockerignore`; run `docker compose build --no-cache` if you still see an old build |
+| API container exits with `PermissionError: /app/app.log` | Container user could not write to `/app` | Fixed by the Dockerfile `chown`; rebuild with `docker compose up --build` |
+| Frontend container exits with `Cannot find module @rollup/rollup-linux-x64-musl` | Host `node_modules` was mounted into Linux | Fixed by the anonymous `/app/node_modules` volume and container-side install; recreate with `docker compose up --build` |
 | GUI shows `403` after changing role | The current role lacks the endpoint's permission | Switch to an allowed role in the header, e.g. `operator` or `auditor` |
 | API returns `428` with approval requirements | A mutating MCP/apply tool needs a token | Issue the exact-arguments token first, then retry with it |
 | Inventory/costs look synthetic | No real sources configured | Set `PEACLOUD_INVENTORY_SOURCES` and/or `PEACLOUD_COST_FILE` |
