@@ -1,5 +1,7 @@
 # PeaCloud v0.18 User Guide for All Roles
 
+> This is a legacy role reference. For v0.34.0 startup, configuration, GUI/CLI/API workflows, and troubleshooting, use [`USER_GUIDE.md`](USER_GUIDE.md).
+
 ## Authentication
 
 In developer preview, the GUI sends explicit `X-Role` and `X-Tenant` headers. In production, every request must carry `Authorization: Bearer <JWT>` with claims `sub`, `role`, `tenant` and `exp`. Missing or invalid credentials are rejected; there are no default roles or tenants.

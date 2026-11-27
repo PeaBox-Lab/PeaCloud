@@ -16,6 +16,8 @@ docker compose up --build
 - Prometheus: <http://localhost:8000/api/metrics> (requires `metrics:read`)
 - OpenAPI: <http://localhost:8000/openapi.json>
 
+New to PeaCloud? Follow the [User Guide](docs/USER_GUIDE.md) for setup, a GUI walkthrough, CLI/API examples, and troubleshooting.
+
 Compose starts Redis, the API, two workers, and the Vite dev server. The bundled environment uses `PEACLOUD_DEV_MODE=true` so you can select a role/tenant from the GUI. **Do not expose this configuration to the internet.**
 
 ### Local development without Docker
