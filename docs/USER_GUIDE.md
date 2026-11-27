@@ -44,7 +44,7 @@ No cloud account is needed for the demo: PeaCloud ships deterministic demo inven
 
 ## 2. One-command start scripts
 
-Root-level launchers are provided for both platforms. They create `.env` from `.env.example` if needed.
+Root-level launchers are provided for both platforms. They create `.env` from `.env.example` if needed. If Docker is installed but its daemon is not running (or Compose is unavailable), both scripts print a message and fall back to local mode automatically. On Windows, failures keep the console window open with `Press any key to continue` so an error is never lost when the file is double-clicked.
 
 **Linux / macOS:**
 
@@ -457,6 +457,7 @@ On Windows PowerShell, use `$env:PYTHONPATH='.'` before `pytest` and the Python 
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `start.bat` window opens and vanishes | Docker Desktop was stopped, or a setup step failed | The script now prints a fallback/error message and pauses. Start Docker Desktop and retry, or watch the console output |
 | GUI shows `403` after changing role | The current role lacks the endpoint's permission | Switch to an allowed role in the header, e.g. `operator` or `auditor` |
 | API returns `428` with approval requirements | A mutating MCP/apply tool needs a token | Issue the exact-arguments token first, then retry with it |
 | Inventory/costs look synthetic | No real sources configured | Set `PEACLOUD_INVENTORY_SOURCES` and/or `PEACLOUD_COST_FILE` |

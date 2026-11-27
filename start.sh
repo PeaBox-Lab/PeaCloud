@@ -18,6 +18,7 @@ Usage: ./start.sh [docker|local] [args...]
   -h      Show this help.
 
 Extra arguments are passed to `docker compose up` in docker mode.
+If Docker is unavailable, local mode is used automatically.
 
 Examples:
   ./start.sh
@@ -40,15 +41,16 @@ if [[ ! -f .env ]]; then
 fi
 
 if [[ "$MODE" == "docker" ]]; then
-  if ! command -v docker >/dev/null 2>&1; then
-    echo "Docker was not found. Run './start.sh local' to use Python and Node." >&2
-    exit 1
+  if ! command -v docker >/dev/null 2>&1 \
+    || ! docker compose version >/dev/null 2>&1 \
+    || ! docker info >/dev/null 2>&1; then
+    echo "Docker/Compose is unavailable or the daemon is not running; falling back to local mode."
+    echo "Start your Docker daemon and run ./start.sh again to use Docker Compose."
+    MODE="local"
   fi
-  if ! docker compose version >/dev/null 2>&1; then
-    echo "Docker Compose v2 was not found. Install the Compose plugin or run './start.sh local'." >&2
-    exit 1
-  fi
+fi
 
+if [[ "$MODE" == "docker" ]]; then
   echo "Starting PeaCloud with Docker Compose..."
   echo "  GUI:  http://localhost:5173"
   echo "  API:  http://localhost:8000/api/health"
