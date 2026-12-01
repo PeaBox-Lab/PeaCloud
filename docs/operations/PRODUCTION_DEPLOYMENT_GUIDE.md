@@ -1,4 +1,4 @@
-# Deployment Guide — v0.34.0
+# Deployment Guide — v0.35.0
 
 > The Word document `PeaCloud_v0.16_Production_Deployment_Guide.docx` is a historical design document. It references modules (`deploy/helm/`, `app/secrets/`, `PEACLOUD_*` settings) that were removed in v0.16 and are not present in this tree. `migrations/001_init.sql` is a new offline Phase 15 scaffold, not the historical runtime database layer. This file is the current guide.
 

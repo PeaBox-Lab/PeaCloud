@@ -64,7 +64,7 @@ from app.policy import builtin as policy_builtin  # registers the built-in rules
 from app.query import EXAMPLE_QUERIES, QueryError, run_query
 from app.ratelimit import rate_limit_middleware
 
-VERSION = '0.34.0'
+VERSION = '0.35.0'
 
 # Cost data and budget config are loaded once per process/tenant. Tests reset
 # these guards explicitly; production deployments can point at a real FOCUS

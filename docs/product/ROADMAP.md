@@ -6,9 +6,25 @@ This is the single source of truth. `PRODUCT_AND_ROADMAP.md` and `ROADMAP_2026.m
 
 PeaCloud is the **lightweight, self-hostable control plane for cloud operations**: inventory, jobs, cost, policy and AI assistance in one auditable workflow. It integrates with Terraform, Pulumi, Kubernetes and FinOps tooling rather than replacing them.
 
-## Current status (v0.34.0)
+## Current status (v0.35.0)
 
 Phases 0-16 below are **shipped core previews**, each committed on its own branch; they are not yet merged into `main`. Verification for v0.34.0: 1282 backend tests passed (1 pre-existing Starlette/httpx warning); frontend typecheck/build, OpenAPI v0.34.0 regeneration, Compose validation and SBOM generation passed.
+
+## Phase 17 — Release assurance and v1.0 (v0.35.0, core shipped)
+
+**Goal:** earn the right to call PeaCloud production-ready.
+
+**Features we want to build**
+- [x] Local release-assurance checks: deterministic component inventory, build metadata and offline SBOM generation; root-level `start.sh`/`start.bat` OS-specific launchers with Docker Compose default and automatic local fallback; documented startup/verification commands.
+- [ ] Reproducible builds, signed software releases and signed SBOMs.
+- [ ] High-availability deployment: multiple workers, durable queue/state, health checks and documented failover.
+- [ ] SOC2-ready control evidence, a third-party audit, and three design partners running in production.
+
+**Expectations / exit:** v0.35.0 ships the developer-preview release-assurance surface only; v1.0 is declared only when every unchecked gate above passes. Until then all phases remain "core preview", and no production-readiness, certification or autonomous-operations claim is made.
+
+---
+
+# Phase list — phases 0–16 (continued)
 
 | Phase | Version | Shipped core |
 | --- | --- | --- |

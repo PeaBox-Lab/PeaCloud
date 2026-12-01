@@ -3,7 +3,7 @@
   "info": {
     "title": "PeaCloud",
     "description": "PeaCloud control-plane API. Authenticate with a Bearer JWT in production, or explicit X-Role/X-Tenant headers in developer preview.",
-    "version": "0.34.0"
+    "version": "0.35.0"
   },
   "paths": {
     "/api/health": {

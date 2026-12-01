@@ -1,4 +1,4 @@
-# PeaCloud API reference — v0.34.0
+# PeaCloud API reference — v0.35.0
 
 The machine-readable schema is [`openapi.json`](openapi.json). Regenerate it with:
 

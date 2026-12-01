@@ -1,4 +1,4 @@
-# Technical Guide — v0.34.0
+# Technical Guide — v0.35.0
 
 ## Components
 

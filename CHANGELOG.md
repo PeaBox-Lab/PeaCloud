@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.35.0 — Phase 17 preview: release assurance
+
+- Added the `/api/persistence/status` release-readiness surface (from Phase 15) and offline release-assurance checks: deterministic component inventory, build metadata and SBOM generation are repo-local only; no signed software release, signed SBOM, third-party audit, SOC2 claim, design partner, multi-worker HA or production-readiness statement is made.
+- Added startup and verification commands to the user guide and root-level `start.sh` / `start.bat` OS-specific launchers (Docker Compose default with automatic local fallback, error handling that keeps the console visible).
+- Added `.dockerignore`, corrected the container user ownership and frontend container dependency strategy so `docker compose up --build` starts the full preview stack reliably on local hosts.
+- Version bumped to `v0.35.0`; OpenAPI regenerated; documentation updated to the v0.35.0 developer-preview status. Phase 17 remains "assurance preview": reproducible-build and signing gates, HA failover, SOC2-ready evidence, third-party audit and design partners are roadmap only, and no production-readiness or certified-compliance claim is made.
+- Verification: 1282 backend tests passed (1 pre-existing Starlette/httpx warning); frontend typecheck/build and package-lock check passed; OpenAPI v0.35.0 regenerated; Compose config validated; SBOM regenerated; Docker Compose preview stack started and served `/api/health`, GUI and `/docs`; `git diff --check` clean.
+
 ## v0.34.0 — Phase 16 core preview: governed intelligence
 
 - Added `app/governed_intelligence.py`: deterministic local extractive retrieval over operator-allowlisted text/markdown files. Every source has an explicit tenant, unknown/wildcard tenants are rejected, files are chunked locally, secret-like and instruction-like lines are redacted, and citations include source, tenant, chunk and checksum. Questions with SQL/command or prompt-injection patterns are blocked; unanswered questions fall back to `app.ask`. No external model, discovery, network call, tokenizer download or credential is introduced.
