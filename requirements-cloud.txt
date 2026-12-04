@@ -10,6 +10,6 @@
 
 boto3>=1.34
 azure-identity>=1.19
-azure-mgmt-compute>=34
+azure-mgmt-compute>=39.0.0
 google-cloud-compute>=1.20
 kubernetes>=31
